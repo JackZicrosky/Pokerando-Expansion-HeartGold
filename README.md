@@ -1,11 +1,11 @@
-# Pokémon HeartGold Randomizer with every Pokémon (Early Access)
+# Pokérando Expansion HeartGold (Early Access)
 
-**HeartGold Expansion Randomizer** is a Pokémon HeartGold romhack with **all 1025 Pokémon and their forms**, Mega
+**Pokérando Expansion HeartGold** (formerly "HeartGold Expansion Randomizer") is a Pokémon HeartGold romhack with **all 1025 Pokémon and their forms**, Mega
 Evolution, modern moves, abilities and items, and a **full randomizer built into the game**. You choose your
 randomizer settings on a screen that opens when you start a New Game, before Professor Oak's talk, and the game
 randomizes itself while you play: no separate randomizer program needed.
 
-It is the HeartGold version of the **FireRed Expansion Randomizer** (same options, same style), built on
+It is the HeartGold version of **[Pokérando Expansion FireRed](https://github.com/JackZicrosky/Pokerando-Expansion-FireRed)** (same options, same style), built on
 [hg-engine](https://github.com/BluRosie/hg-engine).
 
 > **Early Access:** many randomizer options already work, some are still being built. See [Status](#status).
@@ -20,7 +20,7 @@ This project only shares a **patch**, never the game itself. You need your own c
 
 1. A **Pokémon HeartGold (USA) v1.0** ROM (`.nds`) dumped from your own cartridge.
    Its SHA-1 checksum should be `4fcded0e2713dc03929845de631d0932ea2b5a37`.
-2. The patch file `HeartGold Expansion Randomizer vX.Y.Z.xdelta` from this repository's
+2. The `.xdelta` patch file (e.g. `HeartGold Expansion Randomizer v0.1.0.xdelta`; newer versions are named `Pokérando Expansion HeartGold vX.Y.Z.xdelta`) from this repository's
    [**Releases**](../../releases) page (download the newest one).
 3. **`HeartGold Randomizer Patcher.html`**, from the same Releases page (or
    [here in the repository](tools/rh/release/HeartGold%20Randomizer%20Patcher.html)). It's a one-page patcher that
@@ -123,7 +123,7 @@ starter he stole for the whole game.
 * **HeartGold Generations**: the **Healing Kit** item icon.
 * **JackZicrosky**: project owner, design, the **AMOLED UI Theme** designs, the **Rando Settings** (New Nintendo 3DS XL)
   item icon.
-* **FireRed Expansion Randomizer** (JackZicrosky): the original version of this romhack, its rainbow **Infinite
+* **Pokérando Expansion FireRed** (JackZicrosky): the original version of this romhack, its rainbow **Infinite
   Candy** and **HM Kit** item icons, and the shop lists.
 * Pokémon is © Nintendo / Creatures Inc. / GAME FREAK inc. This is a free, non-commercial fan project: it is not
   affiliated with them, and it must never be sold or put behind a paywall (as hg-engine's licence requires).
