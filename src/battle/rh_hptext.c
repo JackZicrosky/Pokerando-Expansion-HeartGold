@@ -398,6 +398,21 @@ static const u32 sIconWord[18] = {     // word 7 of each type's icon graphics, b
     0xFFFAAAAA, 0xFFF22222, 0x44EF4444, 0xFFEF2222, 0xF1EFFF11, 0xFEEEFFF8, 0x55555555, 0xFFEF4EF4, 0xAEFAAAAA,
 };
 
+// the table's inside colours (entries 1, 13, 14 of every type's row) darkened as soon as overlay 6 has loaded it:
+// called every vertical blank by the theme (rhtheme/ RegTask) - the game copies the rows while loading the FIGHT
+// screen, when the theme's main-loop task doesn't run
+void RH_MoveTable(void)
+{
+    u16 *t = OV6_MOVE_ROWS;
+    u32 i;
+    if (t[0] != 0x75CD || t[2] != 0x6AD7 || t[9] != 0x7319 || t[1] != 0x7FFF)
+        return;
+    for (i = 0; i < 19; i++)
+    {
+        t[16 * i + 1] = 0x1084; t[16 * i + 13] = 0x0842; t[16 * i + 14] = 0x0C63;
+    }
+}
+
 u32 RH_BattleMoves(void)
 {
     // (entry 8: the border as the game draws it, the type's colour in any state of the screen; 1, 2, 5, 6: the
@@ -451,5 +466,5 @@ u32 RH_BattleMoves(void)
 }
 
 // the entry the theme looks for at the start of this overlay (0x023C4000)
-const u32 gRhHpTextEntry[6] __attribute__((section(".init"))) = { 0x54504852, 0x31545854, (u32)RH_HpText, (u32)RH_HpOam,
-    (u32)RH_HpSync, (u32)RH_BattleMoves };
+const u32 gRhHpTextEntry[8] __attribute__((section(".init"))) = { 0x54504852, 0x31545854, (u32)RH_HpText, (u32)RH_HpOam,
+    (u32)RH_HpSync, (u32)RH_BattleMoves, 0x4C424154, (u32)RH_MoveTable };
