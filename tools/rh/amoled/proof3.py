@@ -40,6 +40,12 @@ def gmask(*ims):
                 if tuple(v >> 3 for v in px[x, y]) in GENDER: gp[x, y] = 255
     return ImageChops.invert(g.filter(ImageFilter.MaxFilter(7)))
 names = sys.argv[1:] or sorted(M)
+# (69: the message box's blinking two-button icon stays as it was when BAG was pressed, off in the owner's picture: the
+# same press with BAG pressed at other phases of it - t69v.sh)
+ALSO_RECS = {'69_battle_bag_pocket_pressed.png': ['s2_pkv%d' % k for k in range(1, 10)],
+             # (63, 68: on in the owner's pictures; the same, at other phases)
+             '63_battle_bag_items.png': ['rm4_bii%d' % k for k in range(1, 7)],
+             '68_battle_bag_pressed.png': ['s2_bpi%d' % k for k in range(1, 7)]}
 def neighbours(cap):
     # the recordings of the steps before / after too (a numbered sequence, e.g. the naming screen's letters: the
     # recordings can run a key press ahead of the captures); the situation check still demands the owner's moment
@@ -79,7 +85,9 @@ ICON_RECS = {'28_pokedex_list.png': ['s28v%d' % k for k in range(8)],
              # same battle's command menu just before the press shows it where the owner's picture has it)
              '68_battle_bag_pressed.png': ['s2_cmd2'],
              # (67: the press at each phase of the FIGHT icon's bob - t28v.sh)
-             '67_battle_fight_pressed.png': ['e_fpv%d' % k for k in range(1, 13)]}
+             '67_battle_fight_pressed.png': ['e_fpv%d' % k for k in range(1, 13)]
+             # (the icon's other frame, leaf up as the owner's picture: the same press in two other battles)
+             + ['r3_fp0', 'rm4_fp0']}
 # areas where the owner's Default and AMOLED pictures come from different moments (64/65: the wild Rattata is Lv3
 # in the Default picture, Lv4 in the AMOLED one): the level digit counts neither way
 PAIR_MISMATCH = {'64_battle_party.png': [(80, 27, 93, 37)], '65_battle_party_menu.png': [(80, 27, 93, 37)]}
@@ -154,7 +162,7 @@ for name in names:
         slip.paste(ImageChops.invert(changed).crop(box), box[:2])
     for box in ICON_ANIM.get(name, []):
         slip.paste(0, box); changed.paste(0, box)
-    res = [r for r in (score_cap(name, c, od, oa, changed, kept, slip) for c in neighbours(M[name])) if r is not None]
+    res = [r for r in (score_cap(name, c, od, oa, changed, kept, slip) for c in neighbours(M[name]) + ALSO_RECS.get(name, [])) if r is not None]
     if not res:
         print('%-40s %-16s no recording' % (name, M[name])); continue
     (_, ns, nw), sit, wrong, am, cap = min(res, key=lambda r: r[0])

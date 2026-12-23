@@ -201,7 +201,11 @@ static void CopyHw(vu16 *dst, const u16 *from, u32 size)
 static void LoadOam(const u32 *src, u32 offset, u32 size, u32 part)
 {
     const u32 *hp = (const u32 *)0x023C4000;
+    BOOL page;
     CopyHw((vu16 *)(0x07000000 + offset), (const u16 *)src, size);
+    // (the battle copies its sprites one by one, 760 copies a frame: with nothing to do for them the call alone took ~50
+    // scanlines, and the game's map writes after them came in the middle of the picture)
+    page = sBlob != NULL && (*sBlob->objCopies | *sBlob->regPatches) != 0;
 #if RH_TEST
     {
         u32 *handles = *(u32 **)0x021D1584;
@@ -217,13 +221,13 @@ static void LoadOam(const u32 *src, u32 offset, u32 size, u32 part)
         }
     }
 #endif
-    if (part != 0 && RHCT_UiTheme() == RH_THEME_AMOLED && hp[0] == 0x54504852 && hp[1] == 0x31545854)
+    if (part != 0 && hp[0] == 0x54504852 && (part != 4 || size > 8 || (((const u32 *)hp[8])[offset >> 8 & 3] >> (offset >> 3 & 31) & 1)) && RHCT_UiTheme() == RH_THEME_AMOLED && hp[1] == 0x31545854)
     {
         // (a copy of only some sprites may have overwritten an overlay: RH_HpSync says so, then they go back in)
         if (((u32 (*)(u32, u32))hp[part])(offset, size) && part == 4)
             ((void (*)(void))hp[3])();
     }
-    if (sBlob != NULL && RHCT_UiTheme() == RH_THEME_AMOLED)
+    if (page && RHCT_UiTheme() == RH_THEME_AMOLED)
         sBlob->oam(offset, size, (u16 *)src);
 }
 
@@ -258,7 +262,28 @@ static void LoadPltt(const u32 *src, u32 offset, u32 size, u32 area)
     // (the theme's rules into the game's buffer first: the copy then carries them - applied after it, one line of the
     // screen was drawn with the game's colour in between)
     if (sBlob != NULL && RHCT_UiTheme() == RH_THEME_AMOLED)
-        sBlob->pltt(area + offset, size, (u16 *)src);
+    {
+        // (colours that are not one of the tracked palette buffers' - a palette file the game keeps and loads from again,
+        // for several rows and by other screens too - get their own colours back after the copy: the bag's colours
+        // stayed in the field menu's button palette, all its rows are loaded from the same 16 colours)
+        static u32 sKeep[0x200 / 4];
+        u16 *s = (u16 *)src, *k = (u16 *)sKeep;
+        u32 i, n = size / 2;
+        BOOL keep = size <= sizeof(sKeep);
+        for (i = 0; i < PG_MAX_BUFS && keep; i++)
+            if (BufLive(i) && (((u32)src - (u32)sBufs[i].faded) < sBufs[i].size || ((u32)src - (u32)sBufs[i].unfaded) < sBufs[i].size))
+                keep = FALSE;
+        if (keep)
+            for (i = 0; i < n; i++)
+                k[i] = s[i];
+        sBlob->pltt(area + offset, size, s);
+        CopyHw((vu16 *)(0x05000000 + area + offset), s, size);
+        if (keep)
+            for (i = 0; i < n; i++)
+                if (s[i] != k[i])
+                    s[i] = k[i];
+        return;
+    }
     CopyHw((vu16 *)(0x05000000 + area + offset), (const u16 *)src, size);
 }
 void RH_LoadPlttBg(const u32 *src, u32 offset, u32 size) { LoadPltt(src, offset, size, 0x000); }
@@ -419,6 +444,21 @@ void RH_NARC_ReadFromMember(void *narc, s32 fileId, u32 pos, u32 size, void *dst
     FS_SeekFile(narc, *(u32 *)((u8 *)narc + 0x4C) + 8 + start + pos, 0);
     FS_ReadFile(narc, dst, size);
     ThemeRead(NARC_ID(narc), fileId, pos, size, dst, FALSE, 0);
+}
+
+// The copy of (part of) a layer's map into VRAM (arm9 0x0201C014, all the game's map copies): the AMOLED theme told right
+// after, so the shown screen's patched cells (text rows moved to another palette) are never seen unpatched - the battle
+// bag draws its text's map again at each press, the text was dark until the theme's next pass, mid-picture
+void RH_BgCopyMap(u32 bg, const void *src, u32 offset, u32 size)
+{
+    // (GX(S)_LoadBG0-3Scr, main then sub screen: ARM code)
+    static const u32 load[8] = { 0x020CFF24, 0x020CFFE4, 0x020D00A4, 0x020D0164, 0x020CFF84, 0x020D0044, 0x020D0104, 0x020D01C4 };
+    ((void (*)(const void *, u32))0x020D2894)(src, size);     // DC_FlushRange
+    if (bg > 7)
+        return;
+    ((void (*)(const void *, u32, u32))load[bg])(src, offset, size);
+    if (sBlob != NULL && RHCT_UiTheme() == RH_THEME_AMOLED)
+        sBlob->map(bg, src, offset, size);
 }
 
 // BgConfig_HandleScheduledScrollAndTransferOps (arm9 0x0201EEB4, every screen's vertical blank): the game's map copies,

@@ -198,6 +198,9 @@ static u32 Boxes(u32 shift, u16 *idx, const u8 **chr, u32 *used)
 
 static u32 sRow;
 static u8 sPut[MAX_PIECES];          // 1 + the OAM index of each box sprite's overlay (0: none)
+// (the OAM entries whose copy concerns RH_HpSync, a bit each: the overlays' and their box sprites', all of them while a
+// box sprite isn't known - src/rh_theme.c calls it only for those, the battle copies some 750 single sprites a frame)
+static u32 sSyncAt[4];
 static u8 sBoxAt[MAX_PIECES];        // 1 + the OAM index of each piece's box sprite last seen (0: not known)
 
 // each overlay goes in front of its box sprite: a free OAM entry with a lower index (drawn on top). Done after every
@@ -257,6 +260,7 @@ static void Insert(u32 shift, const u16 *idx, u32 n)
         OAM[j * 4 + 1] = (u16)a1;
         OAM[j * 4 + 2] = (u16)((a2 & 0x0C00) | sRow << 12 | OVL_SLOT(s));
         sPut[s] = (u8)(j + 1);
+        sSyncAt[0] = sSyncAt[1] = sSyncAt[2] = sSyncAt[3] = 0xFFFFFFFF;
         sBoxAt[s] = 0;                    // (its box sprite: found by RH_HpSync's next full look)
     }
 }
@@ -377,6 +381,17 @@ u32 RH_HpSync(u32 offset, u32 size)
             sBoxAt[s] = (u8)(i + 1);
         }
     }
+    sSyncAt[0] = sSyncAt[1] = sSyncAt[2] = sSyncAt[3] = 0;
+    for (s = 0; s < MAX_PIECES; s++)
+    {
+        u32 j = sPut[s] - 1u, bx = sBoxAt[s] - 1u;
+        if (j >= 128)
+            continue;
+        if (bx >= 128)
+            sSyncAt[0] = sSyncAt[1] = sSyncAt[2] = sSyncAt[3] = 0xFFFFFFFF;
+        else
+            sSyncAt[j >> 5] |= 1u << (j & 31), sSyncAt[bx >> 5] |= 1u << (bx & 31);
+    }
     return lost;
 }
 
@@ -466,5 +481,5 @@ u32 RH_BattleMoves(void)
 }
 
 // the entry the theme looks for at the start of this overlay (0x023C4000)
-const u32 gRhHpTextEntry[8] __attribute__((section(".init"))) = { 0x54504852, 0x31545854, (u32)RH_HpText, (u32)RH_HpOam,
-    (u32)RH_HpSync, (u32)RH_BattleMoves, 0x4C424154, (u32)RH_MoveTable };
+const u32 gRhHpTextEntry[9] __attribute__((section(".init"))) = { 0x54504852, 0x31545854, (u32)RH_HpText, (u32)RH_HpOam,
+    (u32)RH_HpSync, (u32)RH_BattleMoves, 0x4C424154, (u32)RH_MoveTable, (u32)sSyncAt };

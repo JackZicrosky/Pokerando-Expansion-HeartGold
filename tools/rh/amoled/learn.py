@@ -652,7 +652,10 @@ for sc in screens:
 # a palette entry the game gives another colour in each (none of their pages touches it; background palettes first,
 # sprite palettes animate more): each gets a page of its own under the fingerprint mixed with that colour, the screen
 # list marks the fingerprint with the entry (src/rh_theme.c FindPage / ThemeTask)
-VERSION_KEY = {'25_field_menu.png': 793, '73_field_menu_pokemon_pressed.png': 793}   # (sub OBJ row 1 entry 9: the pressed icon)
+# (picture 73, a pressed field menu button, has picture 25's tile maps and only the button's own two colours differ: no
+# page of its own - a page change in the middle of the press redraws the whole theme - but a rule of page 25's,
+# MANUAL_RULES below, for every button)
+screens.pop('73_field_menu_pokemon_pressed.png', None)
 by_sig = collections.defaultdict(list)
 for sc_ in screens:
     by_sig[screens[sc_]['sig']].append(sc_)
@@ -671,11 +674,6 @@ for sig_, names in by_sig.items():
     order = list(range(0, 256)) + list(range(512, 768)) + list(range(256, 512)) + list(range(768, 1024))
     # (the entry that tells most of them apart; pictures it can't tell apart still share a page)
     key = max((k_ for k_ in order if k_ not in touched), key=lambda k_: (len({pals[n_][k_] for n_ in names}), -order.index(k_)))
-    # (named keys: an entry the press itself changes - the automatic choice took an overworld colour that differed
-    # between the two captures by chance; a key the pages colour works: the theme reads the game's colour for it)
-    for n_ in names:
-        if n_ in VERSION_KEY and len({pals[m_][VERSION_KEY[n_]] for m_ in names}) == len(names):
-            key = VERSION_KEY[n_]
     if len({pals[n_][key] for n_ in names}) < 2:
         key = None
     if key is None:
@@ -781,13 +779,6 @@ for sig_, names in by_sig.items():
         for n_ in names:
             screens[n_].setdefault('link', []).append((i_, src))
         ipstat['colour links'] += 1
-# index patches a press animation reuses for another job: the battle bag's pressed pocket (picture 69) shows the
-# pocket's icon in sub BG entries 2-3 at that frame, the frames after use them for the pressed fill (it flashed green)
-# (set to the owner's pressed look instead: black fill)
-SET_IPATCH = {'69_battle_bag_pocket_pressed.png': {514: 0, 515: 0, 523: 0}}
-for sc_, set_ in SET_IPATCH.items():
-    if sc_ in screens:
-        screens[sc_]['ipatch'] = [(i_, c_) for i_, c_ in screens[sc_].get('ipatch', []) if i_ not in set_] + sorted(set_.items())
 # row rules: buttons with a palette row each, the selected one told apart by the game's colours (the field menu's
 # cursor: the selected button's row gets red entries). The owner's picture has the unselected rows recoloured alike and
 # the selected one as the game shows it: those index patches become a rule for every row of the group (the selected
@@ -840,10 +831,17 @@ for sc_, sc in screens.items():
 # Oak's boy / girl cards: the unselected card's frame grey (27,28,28), black in the owner's picture; the selected red
 # is the game's (either card). The game writes that colour every frame: the rule also runs after the game's
 # vertical-blank callback (rhtheme/ ThemeOam), else the two alternated
-MANUAL_RULES = {'22_oak_boy_girl_choice.png': [(2, 1, e, 27 | 28 << 5 | 28 << 10, [0], 1 << e) for e in (13, 15)]}
+MANUAL_RULES = {'22_oak_boy_girl_choice.png': [(2, 1, e, 27 | 28 << 5 | 28 << 10, [0], 1 << e) for e in (13, 15)],
+                # the field menu's buttons (sub OBJ rows 0-6): the inner line and the border the owner's while the
+                # button is not pressed (entry 2 the game's unselected colour), the game's red ones while it is
+                '25_field_menu.png': [(3, 127, 2, 14 | 21 << 5 | 18 << 10, [2 | 2 << 5 | 2 << 10, 1 | 12 << 5 | 7 << 10],
+                                       1 << 2 | 1 << 9)]}
 for sc_, rl_ in MANUAL_RULES.items():
     if sc_ in screens:
         screens[sc_]['rules'] = screens[sc_].get('rules', []) + rl_
+        own_ = {bl_ * 256 + r_ * 16 + e_ for bl_, rm_, _, _, _, em_ in rl_ for r_ in range(16) if rm_ >> r_ & 1
+                for e_ in range(16) if em_ >> e_ & 1}
+        screens[sc_]['ipatch'] = [(i_, c_) for i_, c_ in screens[sc_].get('ipatch', []) if i_ not in own_]
         ipstat['row rules'] += len(rl_)
 # sprite palette moves (rhtheme/ ObjCopies, tile count 0): a sprite whose pixels the owner coloured differently from
 # what its palette row's entries give on the screen (the field menu's "A CHECK" label on the red CHECK button: the same
@@ -865,6 +863,7 @@ for sc_, sc in screens.items():
     fin.update({i_: c_ for i_, c_ in sc.get('ipatch', []) if c_ < 0x80000000})
     want_s = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     pix_s = collections.defaultdict(list)
+    vis_s = collections.defaultdict(dict)           # (half, line) -> {x: (entry of its row, owner's colour)}: sprite pixels seen
     bad_s = collections.Counter()
     taken_obj = collections.defaultdict(list)       # (engine) -> [(start, end)] OBJ VRAM bytes given to copies
     for half in (0, 1):
@@ -882,6 +881,7 @@ for sc_, sc in screens.items():
                 key = (half, q['oam'])
                 want_s[key][q['idx']][ow] += 1
                 pix_s[key].append((q.get('vram'), q.get('half'), q['idx'], ow))
+                vis_s[(half, y_)][x_] = (q['idx'] % 16, ow)
                 if fin.get(q['idx']) != ow:
                     bad_s[key] += 1
     eng_of = {h_: (dsrender.ENGINES[0][h_]) for h_ in (0, 1)}
@@ -923,6 +923,26 @@ for sc_, sc in screens.items():
         rowc = {j_: ip_[base0 + nr * 16 + j_] for j_ in range(16)}
         need = [(v_, h_, i_, w_) for v_, h_, i_, w_ in pix_s[(half, k_)] if v_ is not None and h_ is not None
                 and i_ // 16 == base_ // 16 and rowc[i_ % 16] != w_]
+        # its pixels under another layer (the label's text, a background: the game takes the text away a frame before the
+        # sprites), like the nearest seen ones of the same entry on both sides of them in the line
+        sx_ = (a1 & 511) - (512 if (a1 & 511) >= 256 else 0)
+        if need and not a0 >> 8 & 1 and not a1 >> 12 & 3:
+            tw_, th_ = _SZ[(a0 >> 14, a1 >> 14)]
+            va_ = (0x06600000 if eng_ else 0x06400000) + ((a2 & 1023) << 5 + (int.from_bytes((vb[0x70:0xE0] if eng_ else vb)[0:4], 'little') >> 20 & 3))
+            vo_ = va_ - (0x06600000 if eng_ else 0x06400000) + (dsrender.O_OBJS if eng_ else dsrender.O_OBJM)
+            got_ = {(v_, h_) for v_, h_, _, _ in pix_s[(half, k_)]}
+            for ly_ in range(th_):
+                line_ = vis_s.get((half, (a0 & 255) + ly_ & 255), {})
+                for lx_ in range(tw_):
+                    off_ = ((ly_ // 8) * (tw_ // 8) + lx_ // 8) * 32 + (ly_ % 8) * 4 + (lx_ % 8) // 2
+                    e_ = vb[vo_ + off_] >> 4 * (lx_ & 1) & 15
+                    if e_ == 0 or (va_ + off_, lx_ & 1) in got_ or not 0 <= sx_ + lx_ < 256:
+                        continue
+                    lf_ = next((line_[x_] for x_ in range(sx_ + lx_ - 1, -1, -1) if x_ in line_), None)
+                    rt_ = next((line_[x_] for x_ in range(sx_ + lx_ + 1, 256) if x_ in line_), None)
+                    if lf_ and lf_ == rt_ and lf_[0] == e_ and rowc[e_] != lf_[1]:
+                        need.append((va_ + off_, lx_ & 1, base_ + e_, lf_[1]))
+                        ipstat['sprite pixel copies: hidden pixels'] += 1
         if os.environ.get('NOPIX'):
             need = []
         if not need:
@@ -1119,8 +1139,8 @@ for sc_, idx_ in SCANLINES.items():
 # see-through sprites drawn solid with the owner's colours (rhtheme/ ObjCopies translucent kind, w1 bit 10): the field
 # menu's registered-item panel is blended over the screen; the owner's colours for it are exact ones. (screen: engine,
 # sprite row) - the colours per entry from the owner's picture where those sprites are on top
-SEMI_SOLID = {'25_field_menu.png': (1, 10), '73_field_menu_pokemon_pressed.png': (1, 10)}
-SEMI_SOLID_ANY = {'73_field_menu_pokemon_pressed.png'}   # (the panel drawn solid while the button is pressed)
+SEMI_SOLID = {'25_field_menu.png': (1, 10)}
+SEMI_SOLID_ANY = {'25_field_menu.png'}   # (the panel drawn solid by the game too while a button is pressed)
 for sc_, (eng_, pal_) in SEMI_SOLID.items():
     if sc_ not in screens:
         continue
@@ -1156,6 +1176,121 @@ for sc_, rules_ in TRANSLUCENT.items():
         screens[sc_]['objcopy'] = screens[sc_].get('objcopy', []) + [
             (eng_ | pal_ << 4 | 1 << 9 | bg_ << 16, dst_) for eng_, pal_, dst_, bg_ in rules_]
         ipstat['translucent sprite rules'] += len(rules_)
+# a pocket button pressed in the battle bag (picture 69): the game only points the button's cells of the button layer (sub
+# BG 2) at other tiles for a few frames (a: gold, b: cream, then the plain ones again), no palette changes. No page of
+# its own - it came late and changed the whole screen's colours: the text went black, the button flashed white - but
+# page 62 colours those tiles too. Row 0: entry 4 (the outer ring: the plain tiles have 18 pixels of it, moved to entry 9)
+# in the owner's pressed colour, the outline's pixels (14) moved to entry 7, its yellow; the icons' row 6: entries 11 and 13 (the lit box behind the
+# icon, a / b, in no plain tile) black, the box's lighter line entry 12. Tiles from the captures bagp_* (bagp.sh: the
+# plain screen, then buttons 0-3 pressed), the line where the owner's picture has it (relative to the button)
+BAG_PRESS = ('62_battle_bag.png', '69_battle_bag_pocket_pressed.png')
+if BAG_PRESS[0] in screens and os.path.exists(CAPS + 'am_bagp_3b.vram2'):
+    pg_, o_ = screens[BAG_PRESS[0]], Image.open(PA[BAG_PRESS[1]]).convert('RGB')
+    def bg2_(vb):
+        c_ = int.from_bytes(vb[112 + 12:112 + 14], 'little'); at_ = dsrender.O_BGS + (c_ >> 8 & 31) * 0x800
+        return [int.from_bytes(vb[at_ + 2 * i_:at_ + 2 * i_ + 2], 'little') for i_ in range(768)], (c_ >> 2 & 15) * 0x4000
+    v0_ = open(CAPS + 'am_bagp_idle.vram2', 'rb').read()
+    m0_, ch_ = bg2_(v0_)
+    def nib_(vb, t_, x_, y_):
+        return vb[dsrender.O_BGS + ch_ + t_ * 32 + y_ * 4 + x_ // 2] >> 4 * (x_ & 1) & 15
+    add_ = set()
+    ip_ = dict(pg_.get('ipatch', []))
+    rows_ = collections.defaultdict(set)                       # (tile -> the palette rows it is drawn with)
+    for e_ in m0_:
+        rows_[e_ & 1023].add(e_ >> 12)
+    def at4_(t_, k_):
+        return (0x06200000 + ch_ + t_ * 32 + k_ // 8 * 4 + k_ % 8 // 2, k_ & 1)
+    for t_, rs_ in rows_.items():
+        for k_ in range(64 if 0 in rs_ else 0):
+            n_ = nib_(v0_, t_, k_ % 8, k_ // 8)
+            assert n_ != 9, 'battle bag: entry 9 in use'
+            if n_ == 4:
+                add_.add(at4_(t_, k_) + (4, 9))
+                for r_ in rs_ - {0}:                           # (the arrow back is drawn with the same tiles, in row 2)
+                    assert not any(nib_(v0_, u_, q_ % 8, q_ // 8) == 9 for u_, us_ in rows_.items() if r_ in us_ for q_ in range(64))
+                    ip_[512 + r_ * 16 + 9] = ip_.get(512 + r_ * 16 + 4, dsrender.colour(v0_, 512 + r_ * 16 + 4) & 0x7FFF)
+    for b_ in range(4):
+        for f_ in 'ab':
+            vb = open(CAPS + 'am_bagp_%d%s.vram2' % (b_, f_), 'rb').read()
+            m_, _ = bg2_(vb)
+            for t_ in {e_ & 1023 for e_ in m_ if e_ >> 12 == 0} - set(rows_):
+                for k_ in range(64):
+                    if nib_(vb, t_, k_ % 8, k_ // 8) == 14:    # (the pressed button's outline)
+                        add_.add(at4_(t_, k_) + (14, 7))
+            for y_ in range(72 if b_ == 0 else 0):             # (the lighter part between the first icon's bottles)
+                for x_ in range(128):
+                    e_ = m_[(b_ // 2 * 9 + y_ // 8) * 32 + b_ % 2 * 16 + x_ // 8]
+                    if e_ >> 12 != 6 or own5(o_.getpixel((x_, 192 + y_))) != (4 | 4 << 5 | 4 << 10):
+                        continue
+                    tx_, ty_ = x_ % 8 ^ (7 if e_ >> 10 & 1 else 0), y_ % 8 ^ (7 if e_ >> 11 & 1 else 0)
+                    n_ = nib_(vb, e_ & 1023, tx_, ty_)
+                    if n_ in (11, 13):
+                        add_.add((0x06200000 + ch_ + (e_ & 1023) * 32 + ty_ * 4 + tx_ // 2, tx_ & 1, n_, 12))
+    # the buttons' text (sub BG 0) in palette row 1 like the learned cells, but every cell of the text windows: a pressed
+    # button's text moves up 4 pixels, into cells that are empty otherwise (its top lines were black)
+    c0_ = int.from_bytes(v0_[112 + 8:112 + 10], 'little')
+    for i_ in range(768):
+        a_ = (c0_ >> 8 & 31) * 0x800 + 2 * i_
+        if v0_[dsrender.O_BGS + a_] | (v0_[dsrender.O_BGS + a_ + 1] & 3) << 8:
+            assert v0_[dsrender.O_BGS + a_ + 1] >> 4 == 0
+            add_.add((0x06200000 + a_ + 1, 1, 0, 1))
+    # the holes in the pressed button's letters the owner has in (1,1,1) on the black: pixels without text in both
+    # states, and the plain button is (1,1,1) there too in the owner's picture - so entry 10 of the text's row
+    # (that colour) in the text's tiles, right in both
+    n1_, o0_ = 1 | 1 << 5 | 1 << 10, Image.open(PA[BAG_PRESS[0]]).convert('RGB')
+    assert dict(pg_['ipatch']).get(512 + 16 + 10, dsrender.colour(v0_, 512 + 16 + 10) & 0x7FFF) == n1_
+    vb = open(CAPS + 'am_bagp_0b.vram2', 'rb').read()
+    ct_ = (c0_ >> 2 & 15) * 0x4000
+    for y_ in range(72):
+        for x_ in range(128):
+            a_ = dsrender.O_BGS + (c0_ >> 8 & 31) * 0x800 + 2 * (y_ // 8 * 32 + x_ // 8)
+            t_ = (v0_[a_] | v0_[a_ + 1] << 8) & 1023
+            of_ = ct_ + t_ * 32 + y_ % 8 * 4 + x_ % 8 // 2
+            if t_ and own5(o_.getpixel((x_, 192 + y_))) == n1_ == own5(o0_.getpixel((x_, 192 + y_))) \
+                    and not any(v_[dsrender.O_BGS + of_] >> 4 * (x_ & 1) & 15 for v_ in (v0_, vb)):
+                add_.add((0x06200000 + of_, x_ & 1, 0, 10))
+    pg_['vpatch'] = sorted(set(map(tuple, pg_.get('vpatch', []))) | add_)
+    assert ip_[512 + 7] == (30 | 22 << 5)
+    ip_.update({512 + 4: 0, 512 + 9: 5 | 5 << 5 | 5 << 10, 512 + 96 + 11: 0, 512 + 96 + 13: 0})
+    pg_['ipatch'] = sorted(ip_.items())
+    screens.pop(BAG_PRESS[1], None)
+    # (the pressed states' own fingerprints show the very same page: rhtheme/ ThemeTaskRun keeps it as it is; button 4:
+    # the arrow back)
+    pg_['states'] = sorted({sigpy.sig(open(CAPS + 'am_bagp_%d%s.vram2' % (b_, f_), 'rb').read(), 'vram2', False)
+                            for b_ in range(5) for f_ in 'ab'} - {pg_['sig']})
+    print('battle bag press: states', ['%08x' % v_ for v_ in pg_['states']])
+    print('battle bag press: tile patches', len(add_))
+# the registered item's icon in the field menu (sub OBJ tiles 448+, 32x32 at (210, 286), palette row 12): single pixels
+# of an entry in the owner's colour of another entry of the row. The game draws another icon there for another item: the
+# first rows' pixels are checks (from = to, rhtheme/ TilePatches), all must be this icon's
+ITEM_ICON = {n_: (0x06603800, 210, 286) for n_ in ('25_field_menu.png',)}
+for sc_, (addr_, x0_, y0_) in ITEM_ICON.items():
+    if sc_ not in screens:
+        continue
+    vb = open(CAPS + 'am_' + MATCH[sc_] + '.vram2', 'rb').read()
+    o_ = Image.open(PA[sc_]).convert('RGB')
+    at_ = dsrender.O_OBJS + addr_ - 0x06600000
+    px_ = []
+    for y_ in range(32):
+        for x_ in range(32):
+            off_ = ((y_ // 8) * 4 + x_ // 8) * 32 + (y_ % 8) * 4 + (x_ % 8) // 2
+            px_.append((off_, x_ & 1, vb[at_ + off_] >> 4 * (x_ & 1) & 15, x_, y_))
+    cn_ = collections.defaultdict(collections.Counter)
+    seen_ = [(q_, own5(o_.getpixel((x0_ + q_[3], y0_ + q_[4])))) for q_ in px_ if q_[2] and x0_ + q_[3] < 256]
+    for q_, c_ in seen_:
+        cn_[q_[2]][c_] += 1
+    major_ = {i_: c_.most_common(1)[0][0] for i_, c_ in cn_.items()}
+    of_ = {}
+    for i_, c_ in sorted(major_.items(), key=lambda t_: -cn_[t_[0]][t_[1]]):
+        of_.setdefault(c_, i_)
+    pat_ = [(addr_ + q_[0], q_[1], q_[2], of_[c_]) for q_, c_ in seen_ if c_ != major_[q_[2]] and c_ in of_]
+    first_ = min((a_ for a_, *_ in pat_), default=0)
+    chk_ = [(addr_ + q_[0], q_[1], q_[2], q_[2]) for q_ in px_ if q_[2] and addr_ + q_[0] < first_]
+    chk_ = chk_[::max(1, len(chk_) // 12)]
+    if len(chk_) < 8:
+        print('item icon: too few checks', sc_, len(chk_)); continue
+    screens[sc_]['vpatch'] = sorted(set(screens[sc_].get('vpatch', [])) | set(pat_) | set(chk_))
+    print('item icon', sc_, 'pixels', len(pat_), 'checks', len(chk_), major_)
 print('palette index patches:', dict(ipstat))
 json.dump(screens, open('screens.json', 'w'))
 # entries whose text pixels the owner coloured differently from other pixels: every screen (file level) gets the text's

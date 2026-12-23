@@ -376,6 +376,12 @@ def pages(loaded):
         links = [set(map(tuple, screens[n].get('link', []))) for n in names]
         for i, src in set.intersection(*links) if links else ():
             ipatch[sg][i] = 0x80000000 | src
+        # the battle message box's small two-button icon (entries 188, 189 on the box's 187): bit 30, blinks as the game
+        # blinks it (src: rhtheme/rh_theme_code.c IdxWantC)
+        if all(n[:2].isdigit() and 59 <= int(n[:2]) <= 72 for n in names) and ipatch[sg].get(187) == 0:
+            for i in (188, 189):
+                if i in ipatch[sg]:
+                    ipatch[sg][i] |= 0x40000000
     regs = collections.defaultdict(dict)       # fingerprint -> {register offset from 0x04000000: value}
     for name, sc in screens.items():
         for a, v in sc.get('regs', []):
@@ -424,6 +430,11 @@ def pages(loaded):
     # them apart (bit 31), each version's page is under its own fingerprint
     marks = {sc['base']: 0x80000000 | sc['vkey'] for sc in screens.values() if 'vkey' in sc}
     sigs = sorted(set(per_sig) | set(vpatch) | set(ipatch) | set(regs) | set(rules) | set(objc) | set(marks))
+    # other states of a screen that show its very page (learn.py 'states': a button's pressed frames): their fingerprints
+    # point at the same bytes, and the theme then keeps the page as it is (rhtheme/ ThemeTaskRun)
+    states = {a: sc['sig'] for sc in screens.values() for a in sc.get('states', [])}
+    assert not set(states) & set(sigs)
+    sigs = sorted(sigs + list(states))
     data = bytearray()
     offs = []
     base_off = 16 + 8 * len(sigs) + 32 * len(rows)
@@ -431,6 +442,9 @@ def pages(loaded):
     for sg in sigs:
         if sg in marks:
             offs.append(marks[sg])
+            continue
+        if sg in states:
+            offs.append(None)
             continue
         offs.append(base_off + len(data))
         pairs = list(per_sig.get(sg, {}))
@@ -454,6 +468,7 @@ def pages(loaded):
         # the pairs' rows inline (both rows of each pair, 64 bytes): one read when the screen shows (a seek and read
         # per row cost frames - rhtheme/ ShowScreen)
         data += b''.join(struct.pack('<16H', *rowlist[a]) + struct.pack('<16H', *rowlist[b]) for a, b in pairs)
+    offs = [offs[sigs.index(states[sg])] if off is None else off for sg, off in zip(sigs, offs)]
     # the fuzzy list (src: tools/rh/amoled/sigpy.py fuzzy, rhtheme/ FuzzyFind): per learned screen its fingerprint
     # (the shared one of a screen in versions), layer setup and map region hashes
     # (one entry per learned screen state: the states of a family / a screen in versions all lead to the shared one)

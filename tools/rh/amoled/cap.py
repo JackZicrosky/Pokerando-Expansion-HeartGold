@@ -355,6 +355,38 @@ for k in sys.argv[3:]:
         sg = [h.emu.memory.unsigned.read_long(j + 4 * q) for q in (1, 2)] if j else None
         json.dump({'mode': mode, 'input': inp, 'frames': index, 'sig': sg, 'pal': pal}, open(d + '/index.json', 'w'))
         print('rec', name, nfr, 'frames', len(seen), 'distinct')
+    elif k.startswith('recseq:'):                # recseq:NAME:FRAMES:t=IN,t=IN,...  record FRAMES frames; at frame t press IN
+        # (a key A B X Y U D l r S s L R, or Tx_y touch) for 6 frames - the lag benchmark (lagbench.sh / lagbench.py)
+        import hashlib
+        parts = k.split(':', 3); name = parts[1]; nfr = int(parts[2])
+        ev = {}
+        for it in (parts[3].split(',') if len(parts) > 3 and parts[3] else []):
+            t_, inp_ = it.split('='); ev[int(t_)] = inp_
+        d = '%s/rec/%s_%s' % (SP, mode, name); os.makedirs(d, exist_ok=True)
+        seen = {}; index = []; held = None; rel_at = -1
+        km = __import__('desmume.controls', fromlist=['keymask']).keymask; KM = __import__('dsharness').KEYMAP
+        for fi in range(nfr):
+            if fi in ev:
+                inp = ev[fi]
+                if inp[0] == 'T':
+                    x, y = inp[1:].split('_'); h.emu.input.touch_set_pos(int(x), int(y))
+                else:
+                    h.emu.input.keypad_add_key(km(KM[inp]))
+                held = inp; rel_at = fi + 6
+            if fi == rel_at and held:
+                if held[0] == 'T':
+                    h.emu.input.touch_release()
+                else:
+                    h.emu.input.keypad_rm_key(km(KM[held]))
+                held = None
+            h.run(1)
+            img = h.emu.screenshot()
+            hs = hashlib.md5(img.tobytes()).hexdigest()
+            if hs not in seen:
+                seen[hs] = 'f%04d.png' % fi; img.save(d + '/' + seen[hs])
+            index.append(seen[hs])
+        json.dump({'mode': mode, 'frames': index, 'events': ev}, open(d + '/index.json', 'w'))
+        print('recseq', name, nfr, 'frames', len(seen), 'distinct')
     elif k.startswith('ssave:'):                 # ssave:NAME / sload:NAME  emulator savestate (scratchpad/NAME.dst)
         h.emu.savestate.save_file(SP + '/' + k[6:] + '.dst')
     elif k.startswith('sload:'):
@@ -382,6 +414,66 @@ for k in sys.argv[3:]:
         h.emu.input.touch_set_pos(int(x), int(y)); h.run(6)
     elif k.startswith('tdown:'):                  # tdown:x,y  touch and stay pressed, no frames run
         x, y = k[6:].split(','); h.emu.input.touch_set_pos(int(x), int(y))
+    elif k.startswith('trace:'):                 # trace:N:IDX[,IDX..]  N frames: palette RAM, the game's unfaded / faded buffer
+        # value of each palette entry (gRhBufs, src/rh_theme.c; address from build/linked.o) and the theme's page
+        parts = k.split(':'); nfr = int(parts[1]); idxs = [int(x) for x in parts[2].split(',')]
+        BUFS = 0x023DEA90; rd16 = h.emu.memory.unsigned.read_short; rd32 = h.emu.memory.unsigned.read_long
+        sbf = {0: 0, 1: 2, 2: 1, 3: 3}
+        for fi in range(nfr):
+            h.run(1)
+            j = sig_addr(); row = []
+            for ix in idxs:
+                v = [rd16(0x05000000 + 2 * ix)]
+                for b in range(24):
+                    u, f_, sz, bid, pd = (rd32(BUFS + 20 * b + 4 * q) for q in range(5))
+                    if u and bid == sbf[ix >> 8] and (ix & 255) * 2 < sz and 0x02000000 <= pd < 0x02400000 and rd32(pd + bid * 20) == u:
+                        v += [rd16(u + 2 * (ix & 255)), rd16(f_ + 2 * (ix & 255))]; break
+                row.append('/'.join('%04x' % x for x in v))
+            print('trace', fi, ' '.join(row), ('%08x/%08x' % (rd32(j + 4), rd32(j + 8))) if j else '-')
+    elif k.startswith('watch:'):                 # watch:N:ADDR[,ADDR..]  N frames: 16-bit words, printed when they change, with the page
+        ps_ = k.split(':'); ad_ = [int(x, 16) for x in ps_[2].split(',')]; la_ = None; j = sig_addr()
+        for fi in range(int(ps_[1])):
+            h.run(1); r_ = h.emu.memory.unsigned
+            v_ = (['%04x' % r_.read_short(x) for x in ad_], '%08x/%08x' % (r_.read_long(j + 4), r_.read_long(j + 8)) if j else '-')
+            if v_ != la_: print('watch', fi, ' '.join(v_[0]), v_[1])
+            la_ = v_
+    elif k.startswith('loop:'):                  # loop:N[:ADDR]  N frames: scanline at each step of the game's main loop (and writes to ADDR)
+        q_ = k.split(':'); ev = []; vc = lambda: h.emu.memory.unsigned.read_short(0x04000006)
+        pts = {0x2000dac: 'top', 0x2000dd8: 'app', 0x2000de8: 'tasks', 0x2000df4: 'tasksend', 0x2000e1a: 'wait', 0x2000e2a: 'woke', 0x2000e2e: 'oam', 0x2000e32: 'pal', 0x2000e3c: 'vcb', 0x2000e46: 'vwait'}
+        for ad_, nm_ in pts.items(): h.emu.memory.register_exec(ad_, lambda a_, s_, nm_=nm_: ev.append('%s@%d' % (nm_, vc())) or 0)
+        if len(q_) > 2: h.emu.memory.register_write(int(q_[2], 16), lambda a_, s_: ev.append('WRITE@%d' % vc()) or 0, 2)
+        for fi in range(int(q_[1])):
+            ev.clear(); h.run(1); print('loop', fi, ' '.join(ev))
+        for ad_ in pts: h.emu.memory.register_exec(ad_, None)
+        if len(q_) > 2: h.emu.memory.register_write(int(q_[2], 16), None, 2)
+    elif k.startswith('parts:'):                 # parts:N:NAME=ADDR[,..]  N frames: scanlines from entry to return of each function
+        q_ = k.split(':'); ev = []; vc = lambda: h.emu.memory.unsigned.read_short(0x04000006); seen_ = set()
+        def ent_(a_, s_, nm_):
+            lr_ = h.emu.memory.register_arm9.lr & ~1
+            r_ = h.emu.memory.register_arm9
+            ev.append('%s(%x,%x)@%d' % (nm_, r_.r0, r_.r1, vc()))
+            if lr_ not in seen_:
+                seen_.add(lr_); h.emu.memory.register_exec(lr_, lambda a2_, s2_: ev.append('ret@%d' % vc()) or 0)
+            return 0
+        for it_ in q_[2].split(','):
+            nm_, ad_ = it_.split('='); h.emu.memory.register_exec(int(ad_, 16) & ~1, lambda a_, s_, nm_=nm_: ent_(a_, s_, nm_))
+        for fi in range(int(q_[1])):
+            ev.clear(); h.run(1); print('parts', fi, ' '.join(ev))
+    elif k == 'left':                             # page parts left out for lack of heap so far (count, bytes), the system heap free now
+        j = sig_addr()
+        if j: v_ = h.emu.memory.unsigned.read_long(j + 36 + 32); print('left', v_ & 255, 'parts', v_ >> 8, 'bytes; heap free', h.emu.memory.unsigned.read_long(j + 12), 'page %08x' % h.emu.memory.unsigned.read_long(j + 8))
+    elif k.startswith('vp:'):                    # vp:N  N frames: the probes: line ThemeTask's pass last ran at, its count; line of the game's sprite copy
+        j = sig_addr(); r_ = h.emu.memory.unsigned.read_long; b_ = 36
+        for fi in range(int(k[3:])):
+            h.run(1); v_ = [r_(j + b_ + 4 * q) for q in (12, 13, 14, 15)]
+            print('vp', fi, 'pass@%d n%d' % (v_[1] & 0xFFFF, v_[1] >> 16), 'copy@%d' % (v_[0] & 0x1FF), 'change@%d' % (v_[2] & 0x1FF), 'shown@%d' % (v_[3] & 0x1FF), '%08x/%08x' % (r_(j + 4), r_(j + 8)))
+    elif k.startswith('kdown:') or k.startswith('kup:'):   # kdown:X / kup:X  key pressed / released, no frames run
+        km_ = __import__('desmume.controls', fromlist=['keymask']).keymask(__import__('dsharness').KEYMAP[k.split(':')[1]])
+        (h.emu.input.keypad_add_key if k.startswith('kdown') else h.emu.input.keypad_rm_key)(km_)
+    elif k == 'rel0':                             # touch released, no frames run
+        h.emu.input.touch_release()
+    elif k == 'tup':                              # release the touch, no frames run
+        h.emu.input.touch_release()
     elif k == 'rel':
         h.emu.input.touch_release(); h.run(20)
     elif k.startswith('paldump:'):              # paldump:NAME  all 4 palette RAMs (2 KB) -> caps/NAME.pal
@@ -512,6 +604,15 @@ for k in sys.argv[3:]:
                     boxes.append((q, a0 & 255, a1 & 511))
             print('oam ovl', ent, 'boxes', boxes)
             h.run(1)
+    elif k.startswith('vc:'):                    # vc:N  N frames: VCOUNT where ThemeTask ran / a page change began / ended (VPROBE)
+        for fi in range(int(k[3:])):
+            h.run(1); j = sig_addr(); r = h.emu.memory.unsigned.read_long
+            t = [r(j + 4 * (9 + q)) for q in (9, 10, 11, 12, 13)] if j else [0] * 5
+            print('vc', fi, ' '.join('%d@%d' % (x & 0xFFFF, x >> 16) for x in t), ('%08x heap %x' % (r(j + 4), r(j + 12))) if j else '-')
+    elif k.startswith('rd:'):                     # rd:N:ADDR[,ADDR]  N frames: 16-bit reads (registers)
+        _, nf, ads = k.split(':')
+        for fi in range(int(nf)):
+            h.run(1); print('rd', fi, ' '.join('%04x' % h.emu.memory.unsigned.read_short(int(a_, 16)) for a_ in ads.split(',')))
     elif k == 'sigdbg':
         j = sig_addr()
         print('sigdbg', [h.emu.memory.unsigned.read_long(j + 4 * i) for i in range(1, 5)] if j else None)
