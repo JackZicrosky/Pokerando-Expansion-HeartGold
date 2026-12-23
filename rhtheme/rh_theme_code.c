@@ -326,6 +326,7 @@ static void ThemeCodeColours(void)
 // palettes, tile maps and sprites to the hardware), so the theme's changes are in before the frame is drawn
 #define SysTask_CreateOnVWaitQueue ((void *(*)(void (*)(void *, void *), void *, u32))(0x0200E374 | 1))
 #define SysTask_CreateOnVBlankQueue ((void *(*)(void (*)(void *, void *), void *, u32))(0x0200E33C | 1))
+#define CreateSysTask_ ((void *(*)(void (*)(void *, void *), void *, u32))(0x0200E320 | 1))
 struct RhScreenSig gRhScreenSig = { 0x47534852 /* "RHSG" */, 0, 0, 0, 0, 0, 0, 0, 0, { 0 } };   // (dbg, test builds: bit 0 no ThemeTask, 1 no RegTask, 2 no ThemeOam)   // (the test tools read it)
 static BOOL sTaskMade;
 static u32 *sPatch;         // the shown screen's tile patches (see TilePatches), sorted by address
@@ -341,6 +342,8 @@ static u32 sMapQuick[8], sMapHash[8];
 // from the region's cell before): the shown screen's layer setup and regions, for FuzzyFind (tools/rh/amoled/sigpy.py)
 static u16 sMapReg[8][6];
 static u32 sCurCfg;
+// the game's map buffers about to be copied in the next vertical blank (EarlyTask): read in place of VRAM
+static const u16 *sOvr[8];
 static u16 sCurReg[48];
 static u32 ScreenSig(void)
 {
@@ -363,7 +366,7 @@ static u32 ScreenSig(void)
             {
                 // (4 independent lanes, 8 words a step: one serial multiply chain over every active map's 1.5 KB took
                 // ~5 scanlines a frame)
-                const vu32 *mw = (const vu32 *)map;
+                const vu32 *mw = (const vu32 *)(sOvr[eng * 4 + bg] != NULL ? sOvr[eng * 4 + bg] : map);
                 u32 q0 = (u32)map ^ sCmMap, q1 = 0x9E3779B9u, q2 = 0x85EBCA6Bu, q3 = 0xC2B2AE35u;
                 for (i = 0; i < 0x600 / 4; i += 8)
                 {
@@ -399,6 +402,7 @@ static u32 ScreenSig(void)
             // tile numbers as steps from the cell before's (cells without a tile skipped): text windows get their
             // tiles where the game finds room (what was open before decides), the same screen must give the same
             // fingerprint
+            const vu16 *rd = sOvr[eng * 4 + bg] != NULL ? (const vu16 *)sOvr[eng * 4 + bg] : map;
             cm = (u32)map == sCmMap;
             prev = 0;
             hb = 2166136261u;
@@ -415,7 +419,7 @@ static u32 ScreenSig(void)
                     hrr = hr[r]; prr = pr[r];
                     for (j = i, c0 = i + 16; j < c0; j++)
                     {
-                        u32 e = map[j], t, f, ft;
+                        u32 e = rd[j], t, f, ft;
                         if (nextp < base + 2 * j + 2)
                         {
                             u32 a = base + 2 * j;
@@ -426,7 +430,7 @@ static u32 ScreenSig(void)
                                 u32 p = sPatch[lo], sh = (p & 1) * 8 + (p >> 23 & 1) * 4;
                                 // (only a word still as the theme left it: one the game has just drawn again - the
                                 // battle's FIGHT button pressed - is the game's as it is)
-                                if (sPatchVal != NULL && map[j] != sPatchVal[lo])
+                                if (sPatchVal != NULL && rd[j] != sPatchVal[lo])
                                     continue;
                                 if ((e >> sh & 15) == (p >> 28 & 15))
                                     e = (e & ~(15u << sh)) | (p >> 24 & 15) << sh;
@@ -1302,6 +1306,8 @@ skipCopies:
 
 static u32 sLastBase;       // the fingerprint before a version's colour went in (FindPage)
 static u32 sHoldTick;               // (ThemeTask's runs)
+static u32 sEarly;                 // (EarlyTask: the game's map buffers fingerprinted before its vertical blank copy)
+static u32 sEarlyOk;               // (EarlyTask found the maps about to be copied to be the shown page's: ThemeBg patches them)
 static void ThemeTaskRun(void *task, void *data)
 {
     u32 theme = RHCT_UiTheme(), sig, i, shown = 0;
@@ -1324,6 +1330,8 @@ static void ThemeTaskRun(void *task, void *data)
         u16 b0 = *(vu16 *)0x0400006C, b1 = *(vu16 *)0x0400106C;
         if ((b0 >> 14) == 2 && (b0 & 31) >= 16 && (b1 >> 14) == 2 && (b1 & 31) >= 16)
         {
+            if (sEarly)
+                return;
             if ((sDark++ & 7) != 0)
                 return;
         }
@@ -1352,6 +1360,8 @@ static void ThemeTaskRun(void *task, void *data)
         // reached that entry) keeps the version shown. No page: the learned screen most like it (FuzzyFind)
         u32 v;
         BOOL fz = FALSE;
+        if (sEarly && FindPage(sig) == 0)       // (EarlyTask: a learned screen's exact fingerprint only - the rest
+            return;                             // in ThemeTask, as before: Check Moves came up with the wrong page)
         if ((i = FindPage(sig)) == 0 && sig != 0 && (v = FuzzyFind(sig)) != 0)
         {
             sig = v;
@@ -1383,6 +1393,11 @@ static void ThemeTaskRun(void *task, void *data)
         sig = v;
     }
     RH_S1(10);
+    if (sEarly && sig == sLastSig)      // (EarlyTask: only a new screen's page, the rest in ThemeTask)
+    {
+        sEarlyOk = 1;
+        return;
+    }
     if (sig != sLastSig)               // (the same page found by fingerprint or by FuzzyFind: kept, no undo/redo blip)
     {
         sLastSig = sig;
@@ -1470,6 +1485,7 @@ static void ThemeTaskRun(void *task, void *data)
         sFuzzyShown = sFuzzyNext;
         ShowScreen(sig);
         shown = 1;
+        sEarlyOk = sEarly;
         ObjCopyTiles();                         // (a new screen's copies right away: no frame without them)
 #if RH_TEST && !RH_TIMERS
         gRhScreenSig.t[15] = *(vu16 *)0x04000006 | sHoldTick << 16;   // VPROBE
@@ -1539,14 +1555,71 @@ static void ThemeTask_(void *task, void *data)
     sPalMode = 0;
 }
 
+
+// A new screen's page in the same vertical blank as the game's copy of its maps: the game fills its map buffers
+// (BgConfig) in its main loop and copies them in its vertical blank (BgConfig_HandleScheduledScrollAndTransferOps,
+// arm9 0x0201EEB4, hooked: RH_BgHandleScheduled), ThemeTask only ran after that - the frame the game showed a new
+// screen had the last screen's colours (pressing BAG in a battle: vanilla white for a frame). EarlyTask runs at the
+// end of the game's main loop (the main task queue, last): the maps about to be copied are fingerprinted from the
+// buffers; a new page goes in then (its colours committed in the vertical blank, its tile patches after the copy)
+static u8 *sBgl;            // the game's BgConfig (the last one copied)
+static u32 sBgFrame, sBgPend;
+static void EarlyTask_(void *task, void *data)
+{
+    u32 pend, k, n = 0;
+    u8 *bgl = sBgl;
+    sEarlyOk = 0;
+    if (bgl == NULL || sFrame - sBgFrame > 1 || RHCT_UiTheme() != RH_THEME_AMOLED)
+        return;
+    pend = *(vu16 *)(bgl + 6) & 0xFF;
+    if (pend == 0)
+        return;
+    for (k = 0; k < 8; k++)
+    {
+        const u16 *buf = *(const u16 **)(bgl + 8 + k * 0x2C);
+        u32 size = *(u32 *)(bgl + 8 + k * 0x2C + 4);
+        sOvr[k] = NULL;
+        if ((pend >> k & 1) && (u32)buf >= 0x02000000 && (u32)buf < 0x02400000 && size >= 0x600 && size <= 0x2000)
+        {
+            sOvr[k] = buf;
+            n++;
+        }
+    }
+    if (n != 0)
+    {
+        sEarly = 1;
+        ThemeTask_(task, data);
+        sEarly = 0;
+        for (k = 0; k < 8; k++)
+            sOvr[k] = NULL;
+    }
+}
+
+static void ThemeBg_(void *bgl, u32 phase)
+{
+    if (phase == 0)
+    {
+        sBgl = (u8 *)bgl;
+        sBgFrame = sFrame;
+        sBgPend = *(vu16 *)((u8 *)bgl + 6) & 0xFF;
+    }
+    else
+    {
+        if (sBgPend != 0 && sEarlyOk && !sPalMode)
+            TilePatches(FALSE);         // (the maps just copied: the shown screen's tile patches on them, before they show)
+        sEarlyOk = 0;       // (only the maps EarlyTask looked at: another screen's got the last page's patches - Check Moves)
+    }
+}
 static void ThemeTask(void *task, void *data);
 static void RegTask(void *task, void *data);
+static void EarlyTask(void *task, void *data);
 static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
 {
     if (!sTaskMade)
     {
         sTaskMade = SysTask_CreateOnVWaitQueue(ThemeTask, NULL, 0) != NULL
-                    && SysTask_CreateOnVBlankQueue(RegTask, NULL, 0x7FFFFFFF) != NULL;
+                    && SysTask_CreateOnVBlankQueue(RegTask, NULL, 0x7FFFFFFF) != NULL
+                    && CreateSysTask_(EarlyTask, NULL, 0x7FFFFFFF) != NULL;
     }
     u32 theme, size, start, ctx;
     if (data == NULL || data[0] != 'R' || data[1] != 'L' || data[2] != 'C' || data[3] != 'N')
@@ -2069,6 +2142,8 @@ static void ThemeTask(void *task, void *data) { RH_T0(); ThemeTask_(task, data);
 static void RegTask(void *task, void *data) { RH_T0(); RegTask_(task, data); RH_T1(1); }
 static void ThemeOam(u32 offset, u32 size, u16 *src) { RH_T0(); ThemeOam_(offset, size, src); RH_T1(2); }
 static void ThemePltt(u32 at, u32 size, u16 *src) { RH_T0(); ThemePltt_(at, size, src); RH_T1(4); }
+static void EarlyTask(void *task, void *data) { RH_T0(); EarlyTask_(task, data); RH_T1(3); }
+static void ThemeBg(void *bgl, u32 phase) { ThemeBg_(bgl, phase); }
 
 __attribute__((section(".rhtb_header"), used))
-const struct RhThemeBlob gRhThemeBlobHeader = { RHTB_MAGIC, ThemePalette, ThemeRead, ThemeOam, ThemePltt };
+const struct RhThemeBlob gRhThemeBlobHeader = { RHTB_MAGIC, ThemePalette, ThemeRead, ThemeOam, ThemePltt, ThemeBg };

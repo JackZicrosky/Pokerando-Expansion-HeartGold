@@ -26,6 +26,7 @@ struct RhThemeBlob
     void (*read)(u32 narcId, s32 fileId, u32 offset, u32 size, u8 *dst, BOOL whole, u32 ctx); // part of one
     void (*oam)(u32 offset, u32 size, u16 *src);   // (src: the game's buffer copied, patched too)   // after the game copied sprites to OAM (main screen: offset < 0x400)
     void (*pltt)(u32 at, u32 size, u16 *src);       // before the game's colours are copied into palette RAM (at: byte offset)
+    void (*bg)(void *bgl, u32 phase);              // the game's vertical blank map copies: before (0) and after (1)
 };
 
 // the file: { magic, image size, memory size (image + zeroed rest), relocation count }, the image, then the

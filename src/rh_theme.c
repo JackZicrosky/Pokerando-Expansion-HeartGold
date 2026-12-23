@@ -420,3 +420,21 @@ void RH_NARC_ReadFromMember(void *narc, s32 fileId, u32 pos, u32 size, void *dst
     FS_ReadFile(narc, dst, size);
     ThemeRead(NARC_ID(narc), fileId, pos, size, dst, FALSE, 0);
 }
+
+// BgConfig_HandleScheduledScrollAndTransferOps (arm9 0x0201EEB4, every screen's vertical blank): the game's map copies,
+// told to the AMOLED theme before and after (rhtheme/rh_theme_code.c ThemeBg: a new screen's page and tile patches in
+// the same vertical blank as its maps)
+#define BgConfig_HandleScroll ((void (*)(void *))(0x0201EFCC | 1))
+#define BgConfig_HandleTransfer ((void (*)(void *))(0x0201EECC | 1))
+void RH_BgHandleScheduled(void *bgl)
+{
+    BOOL on = sBlob != NULL && RHCT_UiTheme() == RH_THEME_AMOLED;
+    if (on)
+        sBlob->bg(bgl, 0);
+    BgConfig_HandleScroll(bgl);
+    BgConfig_HandleTransfer(bgl);
+    if (on)
+        sBlob->bg(bgl, 1);
+    *(u16 *)((u8 *)bgl + 4) = 0;
+    *(u16 *)((u8 *)bgl + 6) = 0;
+}
