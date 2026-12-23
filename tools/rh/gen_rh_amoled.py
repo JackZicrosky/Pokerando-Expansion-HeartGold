@@ -376,12 +376,17 @@ def pages(loaded):
         links = [set(map(tuple, screens[n].get('link', []))) for n in names]
         for i, src in set.intersection(*links) if links else ():
             ipatch[sg][i] = 0x80000000 | src
-        # the battle message box's small two-button icon (entries 188, 189 on the box's 187): bit 30, blinks as the game
-        # blinks it (src: rhtheme/rh_theme_code.c IdxWantC)
-        if all(n[:2].isdigit() and 59 <= int(n[:2]) <= 72 for n in names) and ipatch[sg].get(187) == 0:
-            for i in (188, 189):
-                if i in ipatch[sg]:
-                    ipatch[sg][i] |= 0x40000000
+        # a message box's small two-button icon (entries 12, 13 of its row on the box's 11; bright or, in the battle
+        # bag, dimmed): bit 30, blinks as the game blinks it (rhtheme/rh_theme_code.c IdxWantC). (70: off in the
+        # owner's picture, so learned black: the bag's colours)
+        ip = ipatch[sg]
+        if names == ['70_battle_item_use.png'] and ip.get(188) == 0 and ip.get(189) == 0:
+            ip[188], ip[189] = 14 | 5 << 5 | 5 << 10, 2 | 2 << 5 | 2 << 10
+        for r in range(0, 1024, 16):
+            if ip.get(r + 11) == 0 and (ip.get(r + 12), ip.get(r + 13)) in (
+                    (26 | 9 << 5 | 10 << 10, 3 | 3 << 5 | 3 << 10), (14 | 5 << 5 | 5 << 10, 2 | 2 << 5 | 2 << 10)):
+                ip[r + 12] |= 0x40000000
+                ip[r + 13] |= 0x40000000
     regs = collections.defaultdict(dict)       # fingerprint -> {register offset from 0x04000000: value}
     for name, sc in screens.items():
         for a, v in sc.get('regs', []):

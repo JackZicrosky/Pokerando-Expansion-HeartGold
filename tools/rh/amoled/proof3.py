@@ -44,7 +44,7 @@ names = sys.argv[1:] or sorted(M)
 # same press with BAG pressed at other phases of it - t69v.sh)
 ALSO_RECS = {'69_battle_bag_pocket_pressed.png': ['s2_pkv%d' % k for k in range(1, 10)],
              # (63, 68: on in the owner's pictures; the same, at other phases)
-             '63_battle_bag_items.png': ['rm4_bii%d' % k for k in range(1, 7)],
+             '70_battle_item_use.png': ['s2_itv%d' % k for k in (774, 778, 782)], '63_battle_bag_items.png': ['rm4_bii%d' % k for k in range(1, 7)],
              '68_battle_bag_pressed.png': ['s2_bpi%d' % k for k in range(1, 7)]}
 def neighbours(cap):
     # the recordings of the steps before / after too (a numbered sequence, e.g. the naming screen's letters: the

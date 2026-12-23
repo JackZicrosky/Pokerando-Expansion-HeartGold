@@ -532,6 +532,33 @@ static void ReplaceRows(u32 *w, u32 *end, struct PgRow *row, u32 n, u32 bloom)
 // the entry it had (24-27), the spare one (28-31). Re-applied every frame while the screen shows (the game may redraw), undone
 // when it changes.
 static BOOL sPatchNew;           // (a new page's patches: not gone through yet)
+static void TilePatches(BOOL undo);
+// The last screen's tile patches when the next one was recognised before it shows (EarlyTask): undone in the vertical
+// blank that brings the new screen's maps, not while the old screen is still in the picture
+static u32 *sOldPatch;
+static u16 *sOldVal;
+static u32 sOldCount;            // (0: undone; the memory is given back in the main loop, OldFree)
+static u32 sOldBytes;            // (its memory: the page being loaded may count on it, PageAlloc)
+static void OldUndo(void)
+{
+    u32 *p = sPatch, n = sPatchCount;
+    u16 *v = sPatchVal;
+    BOOL nw = sPatchNew;
+    if (sOldCount == 0)
+        return;
+    sPatch = sOldPatch; sPatchVal = sOldVal; sPatchCount = sOldCount;
+    TilePatches(TRUE);
+    sPatch = p; sPatchVal = v; sPatchCount = n; sPatchNew = nw;
+    sOldCount = 0;
+}
+static void OldFree(void)
+{
+    OldUndo();
+    if (sOldPatch != NULL)
+        Heap_Free(sOldPatch);
+    sOldPatch = NULL;
+    sOldBytes = 0;
+}
 static void TilePatches(BOOL undo)
 {
     u32 i, lastA = 0, w = 0, skip = 0;
@@ -633,7 +660,7 @@ static void PalCommit(void)
     u32 w, i;
     sPalCommit = 0;
 #if RH_TEST && !RH_TIMERS
-    gRhScreenSig.t[9] += sPalListN;             // VPROBE (PalCommit: the list)
+    gRhScreenSig.t[7] = *(vu16 *)0x04000006;    // VPROBE (PalCommit)
 #endif
     for (i = 0; i < sPalListN; i++)
         PAL[sPalList[i] >> 16] = (u16)sPalList[i];
@@ -643,16 +670,28 @@ static void PalCommit(void)
     for (w = 0; w < 32; w++)
         if (sPalDiff[w] != 0)
         {
-            for (i = w * 32; i < w * 32 + 32; i++)
-                if (sPalDiff[w] >> (i & 31) & 1)
-                    PAL[i] = (u16)GetBuf(i, TRUE);
+            // (the block's buffer looked up once: per colour it took 26 of the vertical blank's 71 lines, and the
+            // game's maps and the tile patches after them came in while the top of the picture was drawn)
+            static const u8 sBufFor[4] = { 0, 2, 1, 3 };
+            u32 b, id = sBufFor[w >> 3], off = (w & 7) * 32, m = sPalDiff[w];
+            const u16 *src = NULL;
+            for (b = 0; b < PG_MAX_BUFS; b++)
+                if (sBufs[b].id == id && (off + 32) * 2 <= sBufs[b].size && BufLive(b))
+                {
+                    src = (const u16 *)sBufs[b].faded + off;
+                    break;
+                }
+            for (i = 0; m != 0; i++, m >>= 1)
+                if (m & 1)
+                    PAL[w * 32 + i] = src != NULL ? src[i] : (u16)GetBuf(w * 32 + i, TRUE);
             sPalDiff[w] = 0;
         }
     if (sPalRows)
     {
         sPalRows = 0;
         if (sRows != NULL)
-            ReplaceRows((u32 *)0x05000000, (u32 *)0x05000800, sRows, sRowN, sBloom);
+            for (i = 0; i < 0x200; i += 8)      // (palette RAM's rows only, not every word: 8 times less to read)
+                ReplaceRows((u32 *)0x05000000 + i, (u32 *)0x05000000 + i + 8, sRows, sRowN, sBloom);
     }
 }
 
@@ -684,6 +723,8 @@ static u32 IdxWantC(u32 i, u32 c)
     if (w >> 30 == 1)
     {
         u32 e = w >> 16 & 15, box = GetIndex((w >> 16 & 1023) - e + 11);
+        if (c == IDX_MARK)
+            return IDX_MARK;            // (blinked off by the game with the box's colour as the theme has it: naming screen)
         if (c & IDX_MARK)
             c = sIndexUndo[i] & 0x7FFF;
         if (box & IDX_MARK)
@@ -942,8 +983,9 @@ static void PgCacheDrop(void)
 #define GF_ExpHeap_FndGetTotalFreeSize ((u32 (*)(u32))(0x0201ABEC | 1))
 static void *PageAlloc(u32 size)
 {
-    void *p = sPgTemp == 0 ? SafeAlloc(size)
-              : GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp >= size + 0x5000 && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x1000
+    // (memory given back before the game runs on - the page's buffer, the last screen's held patches - counts as free)
+    void *p = sPgTemp + sOldBytes == 0 ? SafeAlloc(size)
+              : GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x5000 && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x1000
               ? Heap_AllocAtEnd(0, size) : NULL;
     if (p == NULL)                     // (the kept pages first)
     {
@@ -959,7 +1001,7 @@ static void *PageAlloc(u32 size)
     }
     // (last: 4 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
     // that finds no room is left out, Oak's Touch label lost its box by some 100 bytes)
-    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp >= size + 0x4000
+    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x4000
         && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x1000)
         p = Heap_AllocAtEnd(0, size);
 #if RH_TEST && !RH_TIMERS
@@ -995,7 +1037,7 @@ static void PgLoad(u32 *file, u32 at)
         return;
     if (GF_ExpHeap_FndGetTotalFreeSize(0) >= 2 * len + 0x5800)
         sPgBuf = SafeAlloc(len);
-    else if (GF_ExpHeap_FndGetTotalFreeSize(0) >= len + 0x4000)
+    else if (GF_ExpHeap_FndGetTotalFreeSize(0) + sOldBytes >= len + 0x4000 && GF_ExpHeap_FndGetTotalFreeSize(0) >= len + 0x1000)
     {
         // (little room, in a battle: a buffer just while the page goes in - given back before the game runs on, so out
         // of its own 20 KB for once; the item list's page took 160 scanlines in 8 reads, its text came a frame late)
@@ -1353,13 +1395,17 @@ static void RegTask_(void *task, void *data)
 #endif
     if (sPalCommit && !sPalMode)                // (a new screen's colours: all in this vertical blank)
         PalCommit();
+#if RH_TEST && !RH_TIMERS
+    if (sOldCount != 0 && !sPalMode)
+        gRhScreenSig.t[7] |= *(vu16 *)0x04000006 << 16;    // VPROBE (done)
+#endif
     for (i = 0; i < sRegCount; i++)             // (first: early in the vertical blank)
         RegW(sRegs[i]);
 #if RH_TEST
     if (gRhScreenSig.dbg & 64)
         goto skipRules;
 #endif
-    if (!sPalMode)                              // (not while ThemeTask changes them: a new screen's)
+    if (!sPalMode && sOldCount == 0)            // (not while ThemeTask changes them: a new screen's; ThemeBg's)
         TilePatches(FALSE);                     // (the screen's tile patches, again: the game may redraw)
     if (!sPalMode)                              // (its colours go through PalW: not alongside ThemeTask's)
         RowRules(FALSE);                        // (a selection the game moved: right away)
@@ -1528,8 +1574,18 @@ static void ThemeTaskRun(void *task, void *data)
 #endif
         if (sPatch != NULL)
         {
-            TilePatches(TRUE);
-            Heap_Free(sPatch);
+            if (sEarly && sOldPatch == NULL)
+            {
+                sOldPatch = sPatch;
+                sOldVal = sPatchVal;
+                sOldCount = sPatchCount;
+                sOldBytes = sPatchCount * 6;
+            }
+            else
+            {
+                TilePatches(TRUE);
+                Heap_Free(sPatch);
+            }
             sPatchVal = NULL;
             sPatch = NULL;
             sPatchCount = 0;
@@ -1636,8 +1692,11 @@ static void ThemeTaskRun(void *task, void *data)
             u32 c = GetIndex(idx), want = IdxWantC(i, c);
             if (c != want)
             {
-                sIndexUndo[i] = idx << 16 | (c & 0x7FFF);
-                sIndexUndo[2 * sIndexCount + i] = c & 0x7FFF;
+                if (!(c & IDX_MARK))            // (else the theme's own, of the icon's other state: IdxWantC)
+                {
+                    sIndexUndo[i] = idx << 16 | (c & 0x7FFF);
+                    sIndexUndo[2 * sIndexCount + i] = c & 0x7FFF;
+                }
                 SetIndexKeepFade(idx, want, c);
             }
             // (loaded straight into palette RAM: RegTask, every vertical blank)
@@ -1671,6 +1730,7 @@ static void ThemeTask_(void *task, void *data)
 {
     // (every colour the theme writes from here: into palette RAM in the next vertical blank - PalW)
     sPalMode = 1;                               // (RegTask leaves palette RAM alone)
+    OldFree();
     if (sPalCommit)
     {
         PalCommit();                            // (the last run's colours not in yet: now, with its tile patches)
@@ -1713,9 +1773,15 @@ static void EarlyTask_(void *task, void *data)
     u32 pend, k, n = 0;
     u8 *bgl = sBgl;
     sEarlyOk = 0;
-    if (bgl == NULL || sFrame - sBgFrame > 1 || RHCT_UiTheme() != RH_THEME_AMOLED)
+    // (a loop that took several frames - a screen's load, the battle bag's item list - counts too when it leaves maps
+    // to copy: that screen came up a frame before its colours)
+    if (bgl == NULL || sFrame - sBgFrame > 60 || RHCT_UiTheme() != RH_THEME_AMOLED)
         return;
     pend = *(vu16 *)(bgl + 6) & 0xFF;
+    // (not behind black - master brightness down, a load between two fades: nothing shows, and the screen's palettes may
+    // still be on their way: the Pokedex list's label lost its shadow, and it opened a frame later)
+    if (sFrame - sBgFrame > 1 && (pend == 0 || (*(vu16 *)0x0400006C & 31) != 0 || (*(vu16 *)0x0400106C & 31) != 0))
+        return;
     if (pend == 0)
     {
         ThemeTask_(task, data);
@@ -1753,6 +1819,15 @@ static void ThemeBg_(void *bgl, u32 phase)
     }
     else
     {
+#if RH_TEST && !RH_TIMERS
+        u32 l0 = *(vu16 *)0x04000006, had = sOldCount;
+#endif
+        if (!sPalMode)
+            OldUndo();
+#if RH_TEST && !RH_TIMERS
+        if (had != 0)
+            gRhScreenSig.t[9] = l0 | *(vu16 *)0x04000006 << 16;    // VPROBE (the old patches' undo, after the maps)
+#endif
         if (sBgPend != 0 && sEarlyOk && !sPalMode)
             TilePatches(FALSE);         // (the maps just copied: the shown screen's tile patches on them, before they show)
         sEarlyOk = 0;       // (only the maps EarlyTask looked at: another screen's got the last page's patches - Check Moves)

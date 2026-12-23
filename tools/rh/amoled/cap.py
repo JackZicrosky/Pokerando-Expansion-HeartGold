@@ -10,7 +10,7 @@ sys.path.insert(0, '/mnt/d/AI shit/Claude/Pokemon Romhack Stuff/HeartGold/source
 import play
 from dsharness import Harness
 SP = '/root/amw'
-OUT = SP + '/caps'
+OUT = SP + os.environ.get('CAPOUT', '/caps')
 os.makedirs(OUT, exist_ok=True)
 mode, save = sys.argv[1], sys.argv[2]
 cont = not save.endswith('@'); save = save.rstrip('@')      # SAVE@ = stay on the title screen
@@ -459,6 +459,19 @@ for k in sys.argv[3:]:
             nm_, ad_ = it_.split('='); h.emu.memory.register_exec(int(ad_, 16) & ~1, lambda a_, s_, nm_=nm_: ent_(a_, s_, nm_))
         for fi in range(int(q_[1])):
             ev.clear(); h.run(1); print('parts', fi, ' '.join(ev))
+    elif k.startswith('undo:'):                  # undo:N:IDX,..  N frames: palette RAM and the theme's saved game colours of index patches (printed on change)
+        q_ = k.split(':'); idx_ = [int(x) for x in q_[2].split(',')]; last_ = None
+        ram_ = b''.join(bytes(h.emu.memory.read(0x02000000 + z_ * 0x10000, 0x02010000 + z_ * 0x10000, 1, False))[:65536] for z_ in range(64)); import struct as st_
+        w_ = st_.unpack('<%dI' % (len(ram_) // 4), ram_); hit_ = []
+        for a_ in range(3000, len(w_) - 3000):
+            if w_[a_] >> 16 & 0x3FF == idx_[0] and w_[a_] >> 26 in (0, 16) and all(w_[a_ + z_] >> 16 & 0x3FF == idx_[z_] and w_[a_ + z_] >> 26 in (0, 16) for z_ in range(len(idx_))) and any(w_[a_ + z_] >> 30 == 1 for z_ in range(len(idx_))):
+                for n_ in range(len(idx_), 1025):
+                    if w_[a_ - n_] >> 16 == idx_[0] and w_[a_ - n_ + 1] >> 16 == idx_[1]: hit_.append((a_, n_)); break
+        print('undo lists', [(hex(0x02000000 + 4 * a_), n_) for a_, n_ in hit_])
+        for fi in range(int(q_[1])):
+            h.run(1); r_ = h.emu.memory.unsigned
+            v_ = ' '.join('%04x' % r_.read_short(0x05000000 + 2 * x) for x in idx_) + ' | ' + ' / '.join(' '.join('%08x' % r_.read_long(0x02000000 + 4 * (a_ - n_ + z_)) for z_ in range(len(idx_))) for a_, n_ in hit_)
+            if v_ != last_: print('undo', fi, v_); last_ = v_
     elif k == 'left':                             # page parts left out for lack of heap so far (count, bytes), the system heap free now
         j = sig_addr()
         if j: v_ = h.emu.memory.unsigned.read_long(j + 36 + 32); print('left', v_ & 255, 'parts', v_ >> 8, 'bytes; heap free', h.emu.memory.unsigned.read_long(j + 12), 'page %08x' % h.emu.memory.unsigned.read_long(j + 8))
@@ -466,7 +479,7 @@ for k in sys.argv[3:]:
         j = sig_addr(); r_ = h.emu.memory.unsigned.read_long; b_ = 36
         for fi in range(int(k[3:])):
             h.run(1); v_ = [r_(j + b_ + 4 * q) for q in (12, 13, 14, 15)]
-            print('vp', fi, 'pass@%d n%d' % (v_[1] & 0xFFFF, v_[1] >> 16), 'copy@%d' % (v_[0] & 0x1FF), 'change@%d' % (v_[2] & 0x1FF), 'shown@%d' % (v_[3] & 0x1FF), '%08x/%08x' % (r_(j + 4), r_(j + 8)))
+            print('vp', fi, 'pass@%d n%d' % (v_[1] & 0xFFFF, v_[1] >> 16), 'copy@%d' % (v_[0] & 0x1FF), 'change@%d' % (v_[2] & 0x1FF), 'shown@%d' % (v_[3] & 0x1FF), 'pal@%x undo@%x' % (r_(j + b_ + 28), r_(j + b_ + 36)), '%08x/%08x' % (r_(j + 4), r_(j + 8)))
     elif k.startswith('kdown:') or k.startswith('kup:'):   # kdown:X / kup:X  key pressed / released, no frames run
         km_ = __import__('desmume.controls', fromlist=['keymask']).keymask(__import__('dsharness').KEYMAP[k.split(':')[1]])
         (h.emu.input.keypad_add_key if k.startswith('kdown') else h.emu.input.keypad_rm_key)(km_)

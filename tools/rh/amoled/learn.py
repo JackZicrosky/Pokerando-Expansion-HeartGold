@@ -646,6 +646,7 @@ for sc in screens:
                 if a_ != b_:
                     vp.append((maddr + k // 2, k & 1, a_, b_))
             ipstat['tile copies'] += 1
+    ip = list(dict(ip).items())                  # (a row copy's entry given another colour: the last one counts)
     screens[sc]['ipatch'] = ip
     ipstat['patches'] += len(ip)
 # screen versions: pictures of one fingerprint (the same tile maps: the bag's pockets, a pressed button) told apart by
@@ -1291,6 +1292,18 @@ for sc_, (addr_, x0_, y0_) in ITEM_ICON.items():
         print('item icon: too few checks', sc_, len(chk_)); continue
     screens[sc_]['vpatch'] = sorted(set(screens[sc_].get('vpatch', [])) | set(pat_) | set(chk_))
     print('item icon', sc_, 'pixels', len(pat_), 'checks', len(chk_), major_)
+# single pixels of fixed artwork the rules above left out (leftover.json, made by solve.py: tile pixels one place on the
+# screen uses, whose owner's colour the palette row has): (VRAM address, half, entry shown, entry wanted)
+if os.path.exists('leftover.json'):
+    for n_, l_ in json.load(open('leftover.json')).items():
+        # ('only': the page's other tile patches are the card's moving background learned as noise: 17 KB the game never
+        # found the memory for. 'ip': an entry the screen doesn't use, given the colour)
+        v_ = {} if l_.get('only') else {(q_[0], q_[1]): tuple(q_) for q_ in screens[n_].get('vpatch', [])}
+        for a_, h_, fr_, to_ in l_['px']:
+            v_[a_, h_] = (a_, h_, v_[a_, h_][2] if (a_, h_) in v_ else fr_, to_)
+        screens[n_]['vpatch'] = sorted(v_.values())
+        screens[n_]['ipatch'] = list({**dict(map(tuple, screens[n_].get('ipatch', []))), **dict(map(tuple, l_.get('ip', [])))}.items())
+        print('leftover pixels', n_, len(l_['px']))
 print('palette index patches:', dict(ipstat))
 json.dump(screens, open('screens.json', 'w'))
 # entries whose text pixels the owner coloured differently from other pixels: every screen (file level) gets the text's
