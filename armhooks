@@ -18,3 +18,6 @@ arm9 RH_LoadPlttBg_arm 020CFC6C 12
 arm9 RH_LoadPlttBgSub_arm 020CFCC0 12
 arm9 RH_LoadPlttObj_arm 020CFD18 12
 arm9 RH_LoadPlttObjSub_arm 020CFD70 12
+# romhack: AMOLED theme, a screen's register patches at once when the game sets blending in its main loop
+# (src/rh_theme.c RH_SetBlendAlpha): G2x_SetBlendAlpha_
+arm9 RH_SetBlendAlpha_arm 020CF15C 12

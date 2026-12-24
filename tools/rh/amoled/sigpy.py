@@ -43,15 +43,16 @@ def fuzzy(b, kind):
             cnt = struct.unpack_from('<H', io[eng], 8 + 2 * bg)[0]
             base = (bgs if eng else bgm + ((disp >> 27) & 7) * 0x10000) + ((cnt >> 8) & 31) * 0x800
             cfg = ((cfg ^ cnt ^ bg << 16 ^ eng << 20) * 16777619) & 0xFFFFFFFF
-            hr = [2166136261] * 6; prev = [0] * 6
+            hr = [2166136261] * 6; prev = [0] * 6; first = [0] * 6
             for i in range(0x600 // 2):
                 r = (i >> 8) * 2 + ((i & 31) >= 16)
                 e = struct.unpack_from('<H', b, base + 2 * i)[0] & 0x0FFF
                 t = e & 0x3FF
                 if t:
-                    e = (e & ~0x3FF) | ((t - prev[r]) & 0x3FF); prev[r] = t
+                    first[r] = first[r] or t
+                    e = (e & ~0x3FF) | ((t - (prev[r] or t - 1)) & 0x3FF); prev[r] = t   # (first tile of a region: any)
                 hr[r] = ((hr[r] ^ e) * 16777619) & 0xFFFFFFFF
-            regs += [(h ^ h >> 16) & 0xFFFF for h in hr]
+            regs += [((h ^ h >> 16) ^ (f ^ f >> 4 ^ f >> 8) << 12) & 0xFFFF for h, f in zip(hr, first)]   # (top 4 bits: where the region's tiles start)
     return cfg, (regs + [0] * 48)[:48]
 if __name__ == '__main__':
     ok = bad = 0; new = {}

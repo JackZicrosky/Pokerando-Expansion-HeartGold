@@ -29,6 +29,12 @@ struct RhThemeBlob
     void (*bg)(void *bgl, u32 phase);              // the game's vertical blank map copies: before (0) and after (1)
     void (*map)(u32 bg, const u16 *src, u32 offset, u32 size);   // the game just copied (part of) a layer's map (bg 0-7)
     const u32 *objCopies, *regPatches;             // the shown page's counts: oam is only called when one isn't 0
+    // for the battle's single-sprite copies (500 a frame), whether the theme has anything to do with one: the slots its
+    // overlay sprites hold, the tiles (a bit each) and palette rows (a bit each, per engine) its entries act on
+    const u8 *slotOwn;
+    const u32 *tileMask, *actPal;
+    void (*layerOff)(void);                        // a background layer of the lower screen's engine was switched off
+    u32 *const *regs;                              // (the register patches: value | offset from 0x04000000 << 16)
 };
 
 // the file: { magic, image size, memory size (image + zeroed rest), relocation count }, the image, then the

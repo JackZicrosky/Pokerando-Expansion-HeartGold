@@ -74,3 +74,10 @@ ldr ip, =RH_LoadPlttObjSub
 bx ip
 
 .pool
+
+.global RH_SetBlendAlpha_arm
+RH_SetBlendAlpha_arm:
+ldr ip, =RH_SetBlendAlpha
+bx ip
+
+.pool

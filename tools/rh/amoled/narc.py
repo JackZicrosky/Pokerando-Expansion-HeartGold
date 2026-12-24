@@ -2,6 +2,14 @@
 import os, struct, sys
 from PIL import Image, ImageDraw
 ROOT = '/mnt/d/AI shit/Claude/Pokemon Romhack Stuff/HeartGold/source/base/root/'
+def narc_path(n):
+    """The archive with id n: the game's table has two pbr/ archives at 194 and 195, so from 196 on the folder number is id - 2"""
+    if n in (194, 195):
+        return ROOT + ('pbr/pokegra.narc', 'pbr/otherpoke.narc')[n - 194]
+    n -= 2 * (n > 195)
+    return ROOT + 'a/%d/%d/%d' % (n // 100, n // 10 % 10, n % 10)
+
+
 def members(path):
     d = open(path, 'rb').read()
     o = struct.unpack_from('<H', d, 12)[0]          # header size
@@ -35,7 +43,7 @@ def colors(b):
     sz = min(sz, len(b) - st)
     return [struct.unpack_from('<H', b, st + 2 * i)[0] for i in range(sz // 2)]
 if __name__ == '__main__':
-    narc = int(sys.argv[1]); ms = members(ROOT + 'a/%d/%d/%d' % (narc // 100, narc // 10 % 10, narc % 10))
+    narc = int(sys.argv[1]); ms = members(narc_path(narc))
     rows = []
     for i, b in enumerate(ms):
         if b[:4] == b'RLCN':

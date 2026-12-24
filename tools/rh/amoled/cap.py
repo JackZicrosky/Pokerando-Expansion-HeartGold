@@ -128,7 +128,7 @@ for k in sys.argv[3:]:
             else:
                 print('WARN', n, 'screen never matched the id capture')
         h.emu.screenshot().save('%s/%s_%s.png' % (OUT, mode, n))
-        if mode in ('id', 'am') or n.startswith('st'):   # registers, palettes, OAM, BG + OBJ VRAM (dsrender.py)
+        if mode in ('id', 'am') or n.startswith('st') or os.environ.get('CAPOUT'):   # registers, palettes, OAM, BG + OBJ VRAM (dsrender.py)
             rd = lambda a, n: bytes(h.emu.memory.read(a, a + n, 1, False))[:n]
             open('%s/%s_%s.vram2' % (OUT, mode, n), 'wb').write(io_regs() + rd(0x05000000, 0x800)
                 + rd(0x07000000, 0x800) + rd(0x06000000, 0x80000) + rd(0x06200000, 0x20000) + rd(0x06400000, 0x40000) + rd(0x06600000, 0x20000))
@@ -333,7 +333,12 @@ for k in sys.argv[3:]:
         inp = parts[3] if len(parts) > 3 else None
         d = '%s/rec/%s_%s' % (SP, mode, name); os.makedirs(d, exist_ok=True)
         seen = {}; index = []; pal = []
+        # (the game's main loop: how often it ran, compare the themes with rate.py)
+        lps_ = [0] * nfr; lpi_ = [0]
+        def lpc_(a2_, s2_): lps_[lpi_[0]] += 1; return 0
+        h.emu.memory.register_exec(0x2000dac, lpc_)
         for fi in range(nfr):
+            lpi_[0] = fi
             if inp and fi == 0:
                 if inp[0] == 'T':
                     x, y = inp[1:].split('_'); h.emu.input.touch_set_pos(int(x), int(y))
@@ -351,9 +356,10 @@ for k in sys.argv[3:]:
                 seen[hs] = 'f%03d.png' % fi; img.save(d + '/' + seen[hs])
             index.append(seen[hs])
             pal.append([h.emu.memory.unsigned.read_short(0x05000000 + 2 * q) for q in (3, 0x203, 0x103, 0x303, 615, 743)] + [int.from_bytes(bytes(h.emu.memory.read(0x400006C, 0x400006D, 1, False))[:2], 'little'), int.from_bytes(bytes(h.emu.memory.read(0x400106C, 0x400106D, 1, False))[:2], 'little')])
+        h.emu.memory.register_exec(0x2000dac, None)
         j = sig_addr() if mode == 'am' else None      # the screen fingerprint and the last page shown (a match: equal)
         sg = [h.emu.memory.unsigned.read_long(j + 4 * q) for q in (1, 2)] if j else None
-        json.dump({'mode': mode, 'input': inp, 'frames': index, 'sig': sg, 'pal': pal}, open(d + '/index.json', 'w'))
+        json.dump({'mode': mode, 'input': inp, 'frames': index, 'sig': sg, 'pal': pal, 'loops': lps_}, open(d + '/index.json', 'w'))
         print('rec', name, nfr, 'frames', len(seen), 'distinct')
     elif k.startswith('recseq:'):                # recseq:NAME:FRAMES:t=IN,t=IN,...  record FRAMES frames; at frame t press IN
         # (a key A B X Y U D l r S s L R, or Tx_y touch) for 6 frames - the lag benchmark (lagbench.sh / lagbench.py)
@@ -417,7 +423,7 @@ for k in sys.argv[3:]:
     elif k.startswith('trace:'):                 # trace:N:IDX[,IDX..]  N frames: palette RAM, the game's unfaded / faded buffer
         # value of each palette entry (gRhBufs, src/rh_theme.c; address from build/linked.o) and the theme's page
         parts = k.split(':'); nfr = int(parts[1]); idxs = [int(x) for x in parts[2].split(',')]
-        BUFS = 0x023DEA90; rd16 = h.emu.memory.unsigned.read_short; rd32 = h.emu.memory.unsigned.read_long
+        BUFS = int(open(SP + '/bufs.txt').read(), 16); rd16 = h.emu.memory.unsigned.read_short; rd32 = h.emu.memory.unsigned.read_long
         sbf = {0: 0, 1: 2, 2: 1, 3: 3}
         for fi in range(nfr):
             h.run(1)
@@ -527,6 +533,25 @@ for k in sys.argv[3:]:
                     hit = True; break
             if hit: break
             h.run(1)
+    elif k.startswith('swapfile:'):               # swapfile:FILE,TO,ADDR[,ADDR]  test setups: the loaders at ADDR (r1 = file of
+        a_ = k[9:].split(','); fr_, to_ = int(a_[0]), int(a_[1])   # an archive) read file TO instead of FILE (a trainer card with stars)
+        def sw_(ad_, s_):
+            r_ = h.emu.memory.register_arm9
+            if ad_ == 0x02003200 and os.environ.get('PALLOG'):
+                sp_ = r_.r13; print('LoadNarc', r_.r1, r_.r2, 'heap', r_.r3, 'st', [h.emu.memory.unsigned.read_long(sp_ + 4 * q_) for q_ in range(4)], 'lr', hex(r_.r14))
+            if ad_ == 0x02003200:             # (PaletteData_LoadNarc: r1 the archive, r2 the file; its register_exec
+                if r_.r1 == 7 and r_.r2 == fr_:       # replaces an earlier swapfile's: all pairs in SW_)
+                    r_.r2 = to_
+                elif r_.r1 == 7 and r_.r2 in SW_:
+                    r_.r2 = SW_[r_.r2]
+                return 0
+            if os.environ.get('SWLOG'): print('load', hex(ad_), hex(r_.r0), r_.r1)
+            if r_.r1 == fr_ and (r_.r0 == 49 or r_.r0 > 0x02000000 or fr_ != 0) and not os.environ.get('SWLOG'):
+                r_.r1 = to_
+            return 0
+        SW_ = globals().setdefault('SW_', {}); SW_[fr_] = to_
+        for ad_ in a_[2:]:
+            h.emu.memory.register_exec(int(ad_, 16) & ~1, sw_)
     elif k == 'nopages':                          # test builds: the AMOLED theme without its screen pages
         PENDING_NOPAGES[0] = True; apply_nopages()
     elif k.startswith('poke:'):                   # poke:ADDR,HEXBYTES  write bytes into memory (test setups)
@@ -601,6 +626,18 @@ for k in sys.argv[3:]:
             apply_nopages()
             print('regs', ' '.join('%04x' % int.from_bytes(r[0x70 + o:0x72 + o], 'little') for o in (0x0, 0x48, 0x4A, 0x50, 0x52, 0x54, 0x6C, -0x70 + 0x6C)))
             h.run(1)
+    elif k.startswith('oamd:'):                   # oamd:N:X0,Y0,X1,Y1  N frames: the main engine's sprites touching the box (slot, attributes)
+        _, n_, box_ = k.split(':'); X0, Y0, X1, Y1 = map(int, box_.split(','))
+        SZ = [[(8,8),(16,16),(32,32),(64,64)], [(16,8),(32,8),(32,16),(64,32)], [(8,16),(8,32),(16,32),(32,64)]]
+        for f_ in range(int(n_)):
+            h.run(1); b_ = bytes(h.emu.memory.read(0x07000000, 0x07000400, 1, False)); r_ = []
+            for i_ in range(128):
+                a0, a1, a2 = (b_[i_ * 8 + j] | b_[i_ * 8 + j + 1] << 8 for j in (0, 2, 4))
+                if a0 >> 8 & 3 == 2 or a0 >> 14 == 3: continue
+                w_, h_ = SZ[a0 >> 14][a1 >> 14]; x_, y_ = a1 & 511, a0 & 255
+                x_ -= 512 * (x_ >= 256); y_ -= 256 * (y_ >= 192)
+                if x_ < X1 and x_ + w_ > X0 and y_ < Y1 and y_ + h_ > Y0: r_.append('%d:%d,%d %dx%d t%x p%d r%d m%d' % (i_, x_, y_, w_, h_, a2 & 1023, a2 >> 12, a2 >> 10 & 3, a0 >> 10 & 3))
+            print('OAMD', f_, ' | '.join(r_))
     elif k.startswith('oam:'):                    # oam:N  N frames: main OAM entries using the top 16 KB of OBJ VRAM (overlays)
         for _ in range(int(k[4:])):
             o = bytes(h.emu.memory.read(0x07000000, 0x070003FF, 1, False))
@@ -626,6 +663,104 @@ for k in sys.argv[3:]:
         _, nf, ads = k.split(':')
         for fi in range(int(nf)):
             h.run(1); print('rd', fi, ' '.join('%04x' % h.emu.memory.unsigned.read_short(int(a_, 16)) for a_ in ads.split(',')))
+    elif k.startswith('ltrace:'):                 # ltrace:NAME=ADDR,..  the scanline each address is reached at (one line a frame)
+        lt_ = {}
+        def lh_(a2_, s2_, tab_=lt_): h.emu.memory.unsigned.read_short(0x04000006); EV_.append('%s:%d' % (tab_[a2_], h.emu.memory.unsigned.read_short(0x04000006))); return 0
+        EV_ = globals().setdefault('EV_', [])
+        for it_ in k[7:].split(','):
+            nm_, ad_ = it_.split('='); lt_[int(ad_, 16)] = nm_; h.emu.memory.register_exec(int(ad_, 16), lh_)
+    elif k == 'lt':
+        print('lt', ' '.join(globals().get('EV_', []))); globals().get('EV_', []).clear()
+    elif k == 'oamstat':                          # sprite copies by loader and size (one frame pair)
+        import collections as co_
+        OS_ = globals().setdefault('OS_', co_.Counter())
+        def os_(a2_, s2_):
+            r_ = h.emu.memory.register_arm9; OS_['%08x sz%d' % (a2_, r_.r2)] += 1; return 0
+        for q_ in (0x020CFDC8, 0x020B78C4, 0x020CFE1C, 0x020B78B0): h.emu.memory.register_exec(q_, os_)
+        OS_.clear(); h.run(4); print('oamstat 4 frames', sorted(OS_.items()))
+        for q_ in (0x020CFDC8, 0x020B78C4, 0x020CFE1C, 0x020B78B0): h.emu.memory.register_exec(q_, None)
+    elif k == 'bldw':                             # who writes the sub screen's BLDCNT
+        def bw_(a2_, s2_):
+            r_ = h.emu.memory.register_arm9; EV2_.append('w%x pc %08x lr %08x v %04x line %d' % (s2_, r_.r15, r_.r14, h.emu.memory.unsigned.read_short(0x04001050), h.emu.memory.unsigned.read_short(0x04000006))); return 0
+        EV2_ = globals().setdefault('EV2_', [])
+        h.emu.memory.register_write(0x04001050, bw_, 4)
+    elif k.startswith('ptr:'):                    # ptr:N:IDX,..  N frames: page, fingerprint, blend, probes, palette RAM
+        _, nf, ix_ = k.split(':'); mu_ = h.emu.memory.unsigned
+        sg_ = next((a for a in range(0x02000000, 0x02400000, 4) if m[a] == 0x53 and m[a+1] == 0x48 and m[a+2] == 0x53 and m[a+3] == 0x47), None) if False else None
+        import struct as st_
+        if sg_ is None:
+            blob_ = bytes(m[0x02000000:0x02400000]); sg_ = 0x02000000 + blob_.find(b'RHSG')
+        for fi in range(int(nf)):
+            h.run(1)
+            if b'RHSG' not in blob_: print('f%d' % fi)
+            else: print('f%d sig %d shown %d bl %04x mb %x t9-15 %s | %s' % (fi, m.read_long(sg_ + 4), m.read_long(sg_ + 8), mu_.read_short(0x04001050), mu_.read_short(0x0400106C), ' '.join('%x' % m.read_long(sg_ + 36 + 4 * t_) for t_ in range(9, 16)),
+                  ' '.join('%04x' % mu_.read_short(0x05000000 + 2 * int(i_)) for i_ in ix_.split(','))))
+            for e_ in globals().get('EV2_', []): print('     ', e_)
+            globals().get('EV2_', []).clear()
+    elif k == 'ovdump':                           # the overlay entries: their state, slot, VRAM words (needs syms.txt)
+        sy_ = dict((l.split()[2], int(l.split()[0], 16)) for l in open(SP + '/syms.txt') if len(l.split()) == 3)
+        bb_ = sig_addr() - sy_['gRhScreenSig']; m = h.emu.memory.unsigned
+        p_, n_ = m.read_long(sy_['sObjCopies'] + bb_), m.read_long(sy_['sObjCopyCount'] + bb_)
+        print('ovdump', hex(p_), n_)
+        for q_ in range(n_):
+            w0_, w1_, mi_ = [m.read_long(p_ + 12 * q_ + 4 * r2_) for r2_ in range(3)]
+            if w0_ >> 14 & 1 or (w0_ >> 15 & 1 and (mi_ != 1 or m.read_long(0x06600000 + (w0_ >> 16) * 4) != w1_)):
+                print('  %d %08x %08x mine %x' % (q_, w0_, w1_, mi_), 'tile %d x %d y %d' % (w1_ >> 9 & 1023, w1_ & 511, w0_ >> 16 & 255) if w0_ >> 14 & 1 else 'word %08x' % m.read_long(0x06600000 + (w0_ >> 16) * 4),
+                      ' '.join('%04x' % h.emu.memory.unsigned.read_short(0x07000400 + (mi_ - 2) * 8 + 2 * t_) for t_ in range(3)) if w0_ >> 14 & 1 and 2 <= mi_ < 200 else '')
+    elif k.startswith('btrace:'):                 # btrace:NAME,..  the blob's functions: the lines they start and return at (ptr: prints them)
+        sb_ = {l_.split()[2]: int(l_.split()[0], 16) for l_ in open(SP + '/syms.txt') if len(l_.split()) == 3}
+        bb2_ = sig_addr() - sb_['gRhScreenSig']; EV2_ = globals().setdefault('EV2_', []); BT_ = {}; BR_ = set()
+        def br_(a2_, s2_): EV2_.append('    %3d ret %x' % (h.emu.memory.unsigned.read_short(0x04000006), a2_)); return 0
+        def bt_(a2_, s2_):
+            r_ = h.emu.memory.register_arm9; EV2_.append('%3d %s <- %x  %s' % (h.emu.memory.unsigned.read_short(0x04000006), BT_.get(a2_, '?'), r_.r14, 'r1 %x r2 %x ' % (r_.r1, r_.r2) + ' '.join('%s=%d' % (v_[1:], h.emu.memory.unsigned.read_long(bb2_ + sb_[v_])) for v_ in ('sFrame', 'sBgFrame', 'sBgLoop', 'sPalEarly', 'sPalCommit', 'sOldCount') if v_ in sb_)))
+            q_ = r_.r14 & ~1
+            if q_ not in BR_: BR_.add(q_); h.emu.memory.register_exec(q_, br_)
+            return 0
+        for n_ in k[7:].split(','):
+            ad_ = int(n_.split('=')[1], 16) if '=' in n_ else bb2_ + (sb_[n_] & ~1); BT_[ad_] = n_; h.emu.memory.register_exec(ad_, bt_)
+    elif k.startswith('vwr:'):                    # vwr:ADDR[,ADDR]  who writes those VRAM addresses (4 bytes each), at which line
+        def vw_(a2_, s2_):
+            r_ = h.emu.memory.register_arm9
+            EV2_.append('vram %x size %d pc %08x lr %08x line %d' % (a2_, s2_, r_.r15, r_.r14, h.emu.memory.unsigned.read_short(0x04000006)))
+        EV2_ = globals().setdefault('EV2_', [])
+        for ad_ in k[4:].split(','): h.emu.memory.register_write(int(ad_, 16), vw_, 4)
+    elif k == 'hpt':                              # the HP text overlays' state (src/battle/rh_hptext.c) at every main sprite copy
+        def hp_(a2_, s2_):
+            r_ = h.emu.memory.register_arm9; u_ = h.emu.memory.unsigned; y_ = u_.read_long(0x023C4020)
+            B_ = lambda o_, n_: ' '.join('%3d' % m[y_ + o_ + q_] for q_ in range(n_))
+            EV2_.append('%3d off %3x put %s box %s mov %s tile %s sync %s' % (u_.read_short(0x04000006), r_.r1, B_(-16, 8), B_(-8, 8), ' '.join('%x' % u_.read_short(y_ + 0x14 + 2 * q_) for q_ in range(8)),
+                        ' '.join('%x' % u_.read_short(y_ - 0x50 + 8 * q_) for q_ in range(8)), ' '.join('%08x' % u_.read_long(y_ + 4 * q_) for q_ in range(4))))
+        EV2_ = globals().setdefault('EV2_', [])
+        h.emu.memory.register_exec(0x023DC8A8, hp_)
+    elif k == 'mapw':                             # map copies (RH_BgCopyMap's place): layer, size, one value or not
+        def mw_(a2_, s2_):
+            r_ = h.emu.memory.register_arm9; u_ = h.emu.memory.unsigned
+            v_ = {u_.read_short(r_.r1 + 2 * q_) for q_ in range(0, r_.r3 // 2, 7)}
+            EV2_.append('map bg%d off %x size %x values %d line %d lr %08x' % (r_.r0, r_.r2, r_.r3, len(v_), u_.read_short(0x04000006), r_.r14)); return 0
+        EV2_ = globals().setdefault('EV2_', [])
+        h.emu.memory.register_exec(0x0201C014, mw_)
+    elif k.startswith('palw:'):                   # palw:IDX  who writes that palette RAM entry
+        def pw_(a2_, s2_):
+            r_ = h.emu.memory.register_arm9; j_ = sig_addr() or 0
+            EV2_.append('pal %x size %d pc %08x (blob %x) lr %08x (blob %x) v %04x line %d' % (a2_, s2_, r_.r15, r_.r15 - j_ + PWS_, r_.r14, r_.r14 - j_ + PWS_, h.emu.memory.unsigned.read_short(a2_), h.emu.memory.unsigned.read_short(0x04000006))); return 0
+        EV2_ = globals().setdefault('EV2_', [])
+        PWS_ = {l_.split()[2]: int(l_.split()[0], 16) for l_ in open(SP + '/syms.txt')}['gRhScreenSig']
+        h.emu.memory.register_write(0x05000000 + 2 * int(k[5:]) if len(k) < 11 else int(k[5:], 16), pw_, 2)
+    elif k == 'qtrace':                           # who runs the game's task queues, when (0x0201F880: r0 = the queue)
+        def qt_(a2_, s2_):
+            r_ = h.emu.memory.register_arm9; print('  queue %08x lr %08x line %d' % (r_.r0, r_.r14, h.emu.memory.unsigned.read_short(0x04000006))); return 0
+        h.emu.memory.register_exec(0x0201F880, qt_)
+        print('sys', ['%08x' % h.emu.memory.unsigned.read_long(0x021D110C + 4 * q_) for q_ in range(12)])
+    elif k.startswith('sym:'):                    # sym:NAME,NAME  the theme blob's variables (syms.txt: nm of build/rhtheme_linked.o)
+        tab_ = {l_.split()[2]: int(l_.split()[0], 16) for l_ in open(SP + '/syms.txt')}
+        j = sig_addr()
+        if j: print('sym', ' '.join('%s=%x' % (n_, h.emu.memory.unsigned.read_long(j + tab_[n_] - tab_['gRhScreenSig'])) for n_ in k[4:].split(',')))
+    elif k.startswith('queue:'):                  # queue:ADDR  the tasks of a game task queue (function, priority)
+        q_ = int(k[6:], 16); rl_ = h.emu.memory.unsigned.read_long; print('queue head', ' '.join('%08x' % rl_(q_ + 4 * n_) for n_ in range(16)))
+    elif k == 'probe':                            # the theme's probes (gRhScreenSig: raw, shown, calls, t[0..15])
+        j = sig_addr(); rl_ = h.emu.memory.unsigned.read_long
+        if j: print('probe %08x %08x calls %x t' % (rl_(j + 4), rl_(j + 8), rl_(j + 24)), ' '.join('%d:%x' % (q_, rl_(j + 36 + 4 * q_)) for q_ in range(16)),
+                    'pal', '%04x' % h.emu.memory.unsigned.read_short(0x05000000 + 2 * 743), 'bld %04x' % h.emu.memory.unsigned.read_short(0x04001050))
     elif k == 'sigdbg':
         j = sig_addr()
         print('sigdbg', [h.emu.memory.unsigned.read_long(j + 4 * i) for i in range(1, 5)] if j else None)

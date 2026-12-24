@@ -10,7 +10,7 @@ CAPS = os.path.dirname(os.path.abspath(__file__)) + '/caps/'
 _files = {}
 def palette(n, f):
     if n not in _files:
-        _files[n] = narc.members(narc.ROOT + 'a/%d/%d/%d' % (n // 100, n // 10 % 10, n % 10))
+        _files[n] = narc.members(narc.narc_path(n))
     b = _files[n][f]
     return narc.colors(b) if b[:4] == b'RLCN' else []
 def c5(p): return (p[0] >> 3) | (p[1] >> 3) << 5 | (p[2] >> 3) << 10
@@ -35,8 +35,27 @@ def ui_file(n, f, learned_files):
     return True
 def o1(v): return v >> 3 if v % 8 == 0 else min(31, round(v * 31 / 255))   # screenshot values are x*8; the owner's own colours round
 def own5(p): return o1(p[0]) | o1(p[1]) << 5 | o1(p[2]) << 10
-defs = {os.path.basename(f)[4:-4]: Image.open(f).convert('RGB') for f in glob.glob(CAPS + 'def_*.png')
-        if os.path.exists(CAPS + 'id_' + os.path.basename(f)[4:-4] + '.json')}     # only captures with an id twin
+class Caps(dict):                              # (opened when used: with matchcache.json most never are)
+    def __missing__(self, k):
+        self[k] = v = Image.open(CAPS + 'def_' + k + '.png').convert('RGB'); return v
+    def get(self, k, d=None):
+        return self[k] if k in CAPKEY else d
+_ids = {f[3:-5] for f in os.listdir(CAPS) if f.startswith('id_') and f.endswith('.json')}
+CAPKEY = {}                                    # capture with an id twin -> its file's size and time
+for f in os.scandir(CAPS):
+    if f.name.startswith('def_') and f.name.endswith('.png') and f.name[4:-4] in _ids:
+        st_ = f.stat(); CAPKEY[f.name[4:-4]] = '%d.%d' % (st_.st_size, st_.st_mtime)
+defs = Caps()
+# how many pixels each picture and capture differ in, kept between runs (by the files' contents / size and time)
+import hashlib
+MCF = os.path.dirname(os.path.abspath(__file__)) + '/matchcache.json'
+MC = json.load(open(MCF)) if os.path.exists(MCF) else {}
+MC2 = {}
+def differ(pic, d, k):
+    key = pic + '|' + k + '|' + CAPKEY[k]
+    if key not in MC2:
+        MC2[key] = MC[key] if key in MC else 98304 - ImageChops.difference(d, defs[k]).convert('L').histogram()[0]
+    return MC2[key]
 votes = collections.defaultdict(collections.Counter)       # (narc, file, idx) -> Counter(owner colour)
 cvotes = collections.defaultdict(collections.Counter)      # (narc, file, idx, screen context) -> Counter(owner colour)
 # screens shown by one overlay: their votes also go to that context (screen-specific palettes, see gen_rh_amoled.py)
@@ -80,6 +99,14 @@ NO_CELL_ROWS = {'52_bag_item_menu.png'}   # (its copy's 'blank' tile is the item
 # theme's colours can't tell apart from it (73: the field menu with POKeMON pressed; as its own version of 25 the two
 # flipped - the theme's colours change the entry that tells them apart)
 LEARN_SKIP = set()
+# the battle buttons' pressed stages without a picture (synth/, mkpress.py: from the owner's 66 - 68): pages of their own;
+# the palette files stay the owner's pictures' (no votes)
+PRESSED = {'67b_battle_fight_pressed2.png': 'pz_fi2', '68b_battle_bag_pressed2.png': 'pz_ba2', '68c_battle_pokemon_pressed.png': 'pz_po1',
+           '68d_battle_pokemon_pressed2.png': 'pz_po2', '68e_battle_run_pressed.png': 'pz_ru1', '68f_battle_run_pressed2.png': 'pz_ru2'}
+# the Pokegear's skins 2-6, without a picture (synth/, mkskins.py: from the owner's skin 1, 36 - 38): pages of their own for
+# the numbers, the Y / X circles and skin 6's outlines
+PRESSED.update({'%d%s_pokegear_%s_skin%d.png' % (n, 'abcdef'[g - 1], w, g): 'y_g%d%s' % (g, w) for g in range(2, 7)
+                for n, w in ((36, 'phone'), (37, 'map'), (38, 'skins')) if w != 'phone' or g in (3, 6)})
 NOCOPY = {'67_battle_fight_pressed.png', '68_battle_bag_pressed.png', '69_battle_bag_pocket_pressed.png'}
 # entries the game uses only in animations no capture shows (button presses): never a spare for tile patches
 # (battle bag item buttons: 9, 11 of each row, the press flash; battle command buttons: 2-4 of each row, FIGHT's press)
@@ -90,6 +117,7 @@ ALIAS = {'61_battle_moves.png': ['f_moves'], '72_battle_check_moves.png': ['f_ch
 FORCE = {'25_field_menu.png': 's25', '34_save_prompt.png': 's34', '61_battle_moves.png': 'rm4_moves', '66_battle_command_menu.png': 'e_cmd', '67_battle_fight_pressed.png': 'e_fp0', '68_battle_bag_pressed.png': 's2_bp0', '22_oak_boy_girl_choice.png': 'n_oak18', '69_battle_bag_pocket_pressed.png': 's2_pocket_press', '73_field_menu_pokemon_pressed.png': 'y_party_press', '64_battle_party.png': 'rf4_party', '65_battle_party_menu.png': 'rf4_party_menu'}
 # the owner's pictures, and screens the owner didn't draw made from the owner's design of a sibling screen
 # (synth/: e.g. the main menu's second page from its first, the same colour for the same Default colour)
+FORCE.update(PRESSED); NOCOPY |= set(PRESSED)
 SYN = os.path.dirname(os.path.abspath(__file__)) + '/synth/'
 PA, PD = {}, {}
 for f in sorted(glob.glob(A + '[0-9]*.png')) + sorted(glob.glob(SYN + 'AMOLED/[0-9]*.png')):
@@ -102,12 +130,13 @@ for name, f in sorted(PA.items()):
     dd = list(d.getdata())
     # the capture that looks most like the Default screenshot
     best, bn = None, 10**9
-    for k, im in defs.items():
-        diff = 98304 - ImageChops.difference(d, im).convert('L').histogram()[0]
+    pic = hashlib.md5(open(PD[name], 'rb').read()).hexdigest()[:12]
+    for k in CAPKEY:
+        diff = differ(pic, d, k)
         if diff < bn: best, bn = k, diff
     if name in FORCE:
         best = FORCE[name]
-        bn = 98304 - ImageChops.difference(d, defs[best]).convert('L').histogram()[0]
+        bn = differ(pic, d, best)
     # (a capture more than 20% different is another screen, not this one in another frame: its fingerprint would
     # carry the picture's colours to the wrong screen)
     if best is None or (bn > 98304 // 5 and name not in FORCE) or not os.path.exists(CAPS + 'id_' + best + '.json'):
@@ -136,19 +165,22 @@ for name, f in sorted(PA.items()):
             except (OSError, IndexError):
                 pal = []
             if e[2] < len(pal) and pal[e[2]] == c5(dp):
-                votes[e][own5(op)] += 1
-                cvotes[e + (ctx,)][own5(op)] += 1
+                if name not in PRESSED:
+                    votes[e][own5(op)] += 1
+                    cvotes[e + (ctx,)][own5(op)] += 1
                 ctx_votes[name][e + (ctx,)][own5(op)] += 1
                 pix[name][e + (ctx,)][own5(op)].append(i)
                 if dp != op: ok += 1
             elif e[2] < len(pal) and dp == op:
                 # the game shows the file's colour changed (the bag tints its rows per pocket, fades...) and the owner
                 # kept what it shows: the file keeps its own colour (the theme's darkened one would come out darker)
-                votes[e][pal[e[2]] & 0x7FFF] += 1
-                cvotes[e + (ctx,)][pal[e[2]] & 0x7FFF] += 1
+                if name not in PRESSED:
+                    votes[e][pal[e[2]] & 0x7FFF] += 1
+                    cvotes[e + (ctx,)][pal[e[2]] & 0x7FFF] += 1
         if dp != op: changed += 1
     report.append('%-38s <- %-10s diff=%5d changed=%5d explained=%5d (%d%%)' % (name, best, bn, changed, ok, 100 * ok // max(1, changed)))
 print('\n'.join(report))
+json.dump(MC2, open(MCF, 'w'))
 # the battle HP boxes (narc 8 file 71): entries 2 and 14 also colour the box text, which is now an overlay with its own
 # colours (src/battle/rh_hptext.c, white / (11,11,11)): the text's votes go, the box art's colours stay
 HP_TEXT = (31 | 31 << 5 | 31 << 10, 11 | 11 << 5 | 11 << 10)
@@ -250,7 +282,8 @@ for sc, ents in pix.items():
         if max(rt.values()) > 0:
             major = max(cols, key=lambda c: (rt[c], len(cols[c])))
             screens[sc]['cols']['%d,%d,%d@%d' % (n, f, i, ctx)] = major
-            RUNTIME_MAJOR['%d,%d,%d@%d' % (n, f, i, ctx)] = major
+            if sc not in PRESSED:
+                RUNTIME_MAJOR['%d,%d,%d@%d' % (n, f, i, ctx)] = major
         else:
             major = max(cols.items(), key=lambda kv: len(kv[1]))[0]
         row = i // 16
@@ -1298,11 +1331,18 @@ if os.path.exists('leftover.json'):
     for n_, l_ in json.load(open('leftover.json')).items():
         # ('only': the page's other tile patches are the card's moving background learned as noise: 17 KB the game never
         # found the memory for. 'ip': an entry the screen doesn't use, given the colour)
-        v_ = {} if l_.get('only') else {(q_[0], q_[1]): tuple(q_) for q_ in screens[n_].get('vpatch', [])}
+        # (a pixel may have several patches, one per entry it can have: all kept, the new entry in each)
+        v_ = [] if l_.get('only') else [tuple(q_) for q_ in screens[n_].get('vpatch', [])]
         for a_, h_, fr_, to_ in l_['px']:
-            v_[a_, h_] = (a_, h_, v_[a_, h_][2] if (a_, h_) in v_ else fr_, to_)
-        screens[n_]['vpatch'] = sorted(v_.values())
+            k_ = [i_ for i_, q_ in enumerate(v_) if (q_[0], q_[1]) == (a_, h_)]
+            for i_ in k_:
+                v_[i_] = (a_, h_, v_[i_][2], to_)
+            if not k_:
+                v_.append((a_, h_, fr_, to_))
+        screens[n_]['vpatch'] = sorted(set(v_))
         screens[n_]['ipatch'] = list({**dict(map(tuple, screens[n_].get('ipatch', []))), **dict(map(tuple, l_.get('ip', [])))}.items())
+        if l_.get('objcopy'):
+            screens[n_]['objcopy'] = screens[n_].get('objcopy', []) + l_['objcopy']
         print('leftover pixels', n_, len(l_['px']))
 print('palette index patches:', dict(ipstat))
 json.dump(screens, open('screens.json', 'w'))

@@ -28,10 +28,35 @@ ART = {4, 114, 194, 195, 18, 20, 69, 46, 174, 264, 81, 8, 120}
 EXTRA_UI = set()
 # files of filled archives that are not UI: never recoloured unless the owner did (battle backgrounds and platforms,
 # one palette per terrain and time of day: the owner kept them)
-NOFILL = {(7, f) for f in range(246)}
+NOFILL = {(7, f) for f in range(246)} | {(239, 11)}
 # icon art in UI archives (owner, 2026-11-04: icons keep their own colours in every situation): the Poke Ball icons of
 # the summary (narc 162 files 49-61, one palette per kind of ball), the party's held-item / mail / capsule icons
 NOFILL |= {(162, f) for f in range(49, 62)} | {(21, 21)}
+# the Pokedex's size page: the player's sprites (108 the boys, 110 the girls: their white collar turned dark grey) and
+# the pages' small coloured icons (118, 122)
+NOFILL |= {(144, 63), (220, 7), (244, 0), (266, 0), (266, 10)}
+NOFILL |= {(68, 108), (68, 110), (68, 118), (68, 122)}
+# art no picture shows, darkened by guessing until 2026-12-24 (drawn from the files with both palettes and compared):
+# the Terrain battle backgrounds (7: 355-361) and the battle palettes nothing pairs with a UI graphic (290-348), the
+# people of narc 49 file 60, the bag / pocket pictures (15: 3, 13, 34), the party's Poke Balls (21: 4), the small box
+# icons (14: 53, 57, 61) and its red button (72), the naming cursor's cycling colours (14: 71), the battle's small
+# coloured dots (71: 27)
+NOFILL |= {(7, f) for f in list(range(290, 349)) + [355, 357, 359, 361]} | {(49, 60), (15, 3), (15, 13), (15, 34), (21, 4),
+           (14, 53), (14, 57), (14, 61), (14, 71), (14, 72), (71, 27)}
+# rows of a UI palette that are art: the trainer card's portraits (the girl's, 4, was pink and dark: the owner's
+# picture shows the boy's, 5) and the sprites on it (7); the faces of its back (28)
+ARTROWS = {(49, f): {4, 5, 7} for f in range(25)}
+ARTROWS[49, 28] = {8, 9, 10, 11}
+# palettes laid out like one the owner coloured: the same original colour gets the same colour; other colours follow the
+# owner's change there (black / grey / white: the same; kept: kept; else the same change of lightness): the trainer
+# cards with stars (49: 1-24, like the card without, 0), the second battle screen palette (7: 349, like 246)
+LIKE = {(49, f): (49, 0) for f in range(1, 25)}
+LIKE[7, 349] = (7, 246)
+# the battle's lower screen, one palette per place (247: the owner's pictures): the other places take the owner's change
+# of lightness there, own hue (a colour that happened to be somewhere else in the UI gave single bright or red lines)
+PLACES = (7, 247, set(range(248, 266)) | set(range(270, 290)) | {349, 350})
+# whole backgrounds nobody has seen: darkened evenly (guessed colour by colour they had black patches)
+EVEN = {(113, 33): 0.35}
 # entries kept as the game has them (not filled): the party panels' outline anti-aliasing (index 7 of the normal,
 # switching, fainted and blue panel rows): owner, 2026-11-04: the de-selected leader's semicircle is all green
 KEEP = {(21, 16, 55), (21, 16, 71), (21, 16, 87), (21, 16, 103)}
@@ -43,11 +68,78 @@ RULES = {(77, 3, r * 16 + 11): 0 for r in (0, 1, 6, 8, 9, 10, 11)}
 #   black, picture 67) through 18-20 to the normal fill (21, the owner's (4,4,4)): the steps between, (1..3 grey) the
 #   same way (they flashed pink and red); BAG's first step (34) likewise
 RULES.update({(7, 246, 18): 0x0421, (7, 246, 19): 0x0842, (7, 246, 20): 0x0C63, (7, 246, 34): 0x0421})
+# - the girl's bag, top screen (narc 15 file 8 row 0, pink; the owner's pictures show the boy's, row 1, blue): the same
+#   steps from her colour to black as the owner's from blue to black (row 1's blue: 19 .. 0)
+RULES.update({(15, 8, e_): b_ | round(b_ * 15 / 31) << 5 | round(b_ * 19 / 31) << 10
+              for e_, b_ in enumerate((19, 18, 17, 16, 14, 13, 12, 10, 9, 7, 6, 5, 3, 1, 0), 1)})
 # rows that copy another row of their file (owner, 2026-11-04: "every item should be coloured like the HM Kit regardless
 # of pocket"): the bag's item slots (narc 15 file 41, one row per pocket, rows 0-7 and 8-15) all take the Key Items row's
 # colours (7 / 15, the pocket the owner drew with items), except each pocket's own: entries 3 and 5 (3: the colour the
 # theme tells the pockets apart by, tools/rh/amoled/learn.py FAMILIES) and 14
 ROWCOPY = {(15, 41): ({r: 7 for r in range(7)} | {r: 15 for r in range(8, 15)}, {3, 5, 14})}
+# screens the owner's pictures don't show, the same way as those they do: whites and creams dark, text white with a grey
+# shadow, icons and accents as they are
+def _rgb(*c):
+    return c[0] | c[1] << 5 | c[2] << 10
+def _rules(narc, file, cols):
+    RULES.update({(narc, file, e_): _rgb(*((c_,) * 3 if isinstance(c_, int) else c_)) for e_, c_ in cols.items()})
+# - the field menu's lower right button: its round A letter's own entries (rhtheme/rh_theme_code.c ButtonLetter)
+_rules(14, 7, {r_ * 16 + e_: c_ for r_ in (1, 2, 3) for e_, c_ in ((1, 31), (3, 26), (4, 22))})
+# - the YES / NO buttons (narc 152 file 0): the letters' insides, an entry of their own (rhtheme/ ButtonLetter)
+_rules(152, 0, {7: 31, 23: 31})
+# - the pop-up menus (Call / Sort / Quit): dark, as the YES / NO buttons
+_rules(165, 0, {3: 3, 14: 7, 13: 0, 11: 4, 12: 5})
+# - the big choice menus (Yes / No, the PC): the greens and frames of the owner's Mart menu (picture 53)
+# the mailbox's names (blue: a boy's, red: a girl's) stay bright on the dark letters, their shadows are dark
+_rules(252, 2, {r * 16 + i: c for r in (1, 2) for i, c in ((2, (12, 18, 31)), (3, (3, 5, 10)), (4, (31, 14, 14)), (5, (10, 3, 3)))})
+_rules(220, 0, {15: 0})                     # the Apricorn Box's message windows are filled with black
+_rules(220, 3, {15: 0})
+_rules(266, 1, {1: 24, 8: 10})              # Voltorb Flip: the coin counters' digits, light on the dark panels
+_rules(266, 0, {2: (1, 6, 4), 3: (2, 7, 5), 5: 9})
+# choosing the first Pokemon: its two message boxes have text colours and a frame of their own
+_rules(238, 8, {3: (9, 21, 31), 4: (6, 18, 28), 5: (4, 14, 25), 14: (17, 28, 30), 15: 31})     # the number pad's keys: their blue, white numbers
+_rules(144, 62, {17: 31, 18: 11})           # the Town Map's place name
+_rules(244, 5, {1: (13, 14, 16)})           # Performance: the Pokemon's name is black on this strip (one row with the message box)
+_rules(82, 8, {1: 31, 2: 11, 15: 0})
+_rules(82, 12, {1: 0, 2: 0, 3: 2, 4: 9, 5: 5})
+_rules(87, 2, {33: 0})                      # Ball Capsules: the message window's fill
+_rules(239, 0, {43: (0, 8, 5), 44: (0, 9, 6), 45: (0, 10, 7), 46: (2, 12, 7), 47: (3, 13, 8), 11: 4, 12: 7})
+# - Pokemon Storage (the boxes; white text on cream): black behind, the panels as the bag's and the Mart's, the boxes'
+#   wallpapers and the Pokemon as they are. File 7: the upper screen, 4: the lower one, 65: its buttons and pop-up menus
+_rules(19, 7, {0: 0, 1: 9, 2: 0, 3: 1, 4: 1, 5: 2, 6: 3, 12: 9, 13: 3, 14: 5, 15: 7,
+               16: 0, 17: 31, 18: 11, 28: 9, 29: 3, 30: 5, 31: 7})
+_rules(19, 4, {0: 3, 1: 9, 14: 3, 15: 3, 240: 3, 254: 3, 255: 3,
+               16: 0, 17: 9, 18: 0, 19: 1, 20: 1, 21: 2, 22: 3, 24: 6, 29: 3, 30: 5, 31: 7,
+               32: 0, 33: 9, 34: 3, 36: (9, 3, 4), 37: (13, 4, 5), 38: (17, 5, 6), 40: 6, 45: 3, 46: 5, 47: 7,
+               48: 0, 49: 9, 50: 3, 52: (17, 8, 9), 53: (21, 10, 11), 54: (25, 12, 13), 56: 6, 61: 5, 62: 5, 63: 5})
+_rules(19, 69, {17: 31, 18: 10, 31: 4})      # the strip with the box's name and count: white on dark
+_rules(19, 65, {2: 2, 3: 5, 4: 3, 5: 9, 12: 2, 13: 5, 14: 31, 15: 10,
+                18: 2, 19: 2, 20: 2, 21: 5, 28: 2, 29: 3, 30: 20, 31: 6})
+# - the Pokegear: the phone's bar over the buttons during a call, the call's text on the upper screen
+_rules(146, 0, {11: 9, 12: 4, 13: 3, 14: 2, 15: 1})
+for f_ in range(4, 10):
+    _rules(146, f_, {17: 31, 18: 13})
+# - the Pokegear, skins 1-6: the zoomed map's X button (row 9: its bar and lens lit grey, the X white), the marker screen's
+#   place name (161, its shadow 162), the phone's hint line (162, 163) and a call's red name
+for f_ in range(6):
+    _rules(144, 20 + f_, {146: 0, 147: 31, 148: 5, 149: 7, 150: 7, 151: 12, 161: 31})
+    _rules(146, 10 + f_, {36: (31, 9, 11), 39: (31, 21, 24), 40: (14, 14, 22), 162: (16, 16, 17), 163: 31})
+_rules(144, 23, {146: 12, 147: 7, 150: 31})
+_rules(144, 24, {154: 12, 162: 10})
+_rules(144, 22, {102: 7})
+_rules(144, 23, {102: 7})
+for k_ in [(23, 151), (24, 151)] + [(25, e_) for e_ in range(146, 152)]:      # (other colours there)
+    del RULES[(144, *k_)]
+# - the markers' word boxes and their text
+_rules(144, 0, {18: 7, 19: 7, 20: 7, 21: 7, 51: 31, 52: 13})
+# - the word list of the map's markers, mail and the like (narc 76)
+_rules(76, 6, {17: (17, 14, 11), 33: (24, 21, 18), 25: (2, 8, 5), 26: (1, 7, 4), 27: (0, 5, 3), 31: 7, 47: 7,
+               41: (2, 8, 5), 43: (0, 5, 3), 177: 31, 178: 13, 179: 14, 180: 6, 185: 0, 191: 7, 199: (17, 14, 11),
+               200: (7, 4, 2), 201: (15, 11, 7), 206: 7, 212: (7, 5, 1), 222: 7, 193: 31, 194: 13, 195: 14, 196: 6, 207: 7, 223: 7})
+_rules(76, 10, {14: 31, 15: (4, 3, 2)})
+_rules(76, 16, {13: (3, 8, 3), 14: 7, 15: 7, 5: 31, 4: 13})
+# (skin 4's arrows: dark grey on what is dark grey now - black, as the owner's)
+SKIN_FIX = {(146, 13, 5): (0, 0, 0), (146, 13, 1): (7, 7, 7), (146, 13, 2): (5, 5, 5), (146, 13, 3): (5, 5, 5), (146, 15, 14): (4, 6, 6)}
 SKIN_FILES = [(143, 30), (143, 24), (143, 0), (144, 20), (144, 14), (145, 4), (146, 10), (146, 4)]   # Pokegear skin 1 files
 NEAR = 3            # max channel distance for "nearest recoloured colour"
 CONSISTENT = 0.75
@@ -71,6 +163,53 @@ def lz(b):
                 out.append(b[i]); i += 1
             f <<= 1
     return bytes(out)
+
+
+# Screens none of the pictures show which write with the shared (white) font on light panels: their panels' rows are made
+# dark in their own hue, the way the owner coloured the shop's screens; rows of text colours of their own (dark text on
+# white) get white text on the dark panel. (narc, file): rows
+DARK = {
+    **{(126, f): (0,) for f in (6, 7, 8, 9, 10, 11)},                    # the certificates
+    (144, 62): (0, 1, 4), (144, 63): (5, 7),                             # the Town Map (its map keeps its colours)
+    (177, 30): (0, 1, 2), (177, 33): (0, 1), (177, 36): (0,), (177, 39): (0,),      # Pokeathlon records
+    (183, 190): (0,), (183, 193): (0,), (183, 195): (0,), (183, 196): (0,),         # Battle Frontier records
+    (87, 1): (0, 1), (87, 2): (0, 2),                                    # Ball Capsules
+    (220, 0): (0,), (220, 3): (0,), (244, 4): (0,), (244, 5): (0,), (266, 1): (0,), # Apricorn Box, Performance, Voltorb Flip
+    (52, 0): (0, 1), (73, 0): (0, 1, 2), (85, 5): (0, 1, 2, 3, 4, 5, 6, 9, 10),
+    (88, 4): range(8), (88, 5): range(4), (88, 20): range(5), (88, 31): range(8),
+    (97, 2): (0,), (100, 10): (0, 1, 2),
+    (110, 0): (0, 2, 3, 4, 5, 7, 9, 10), (110, 21): (2, 3, 4, 5, 7),
+    (113, 0): (0,), (113, 3): (0,), (113, 7): range(4), (113, 11): (0,), (113, 23): range(8), (113, 27): range(4),
+    (118, 7): (0,), (118, 10): (0,), (166, 0): (0, 2, 4, 5), (166, 5): (0, 4),
+    (171, 4): (0,), (225, 0): (0,), (225, 4): (0,), (238, 8): (0,), (239, 0): (0, 1, 2, 4),
+    (249, 0): (0, 1), (249, 1): (0, 1), (249, 2): (0,), (249, 3): (0,), (252, 2): (0, 1, 2), (252, 6): (2,), (261, 3): (0,), (262, 0): (0,), (262, 1): (0, 1),
+}
+
+
+def dark(o, row):
+    """row: the original colours of the row of 16"""
+    r, g, b = rgb(o)
+    grey = max(r, g, b) - min(r, g, b) <= 6
+    own = {v & 0x7FFF for v in row[1:]} - {0}
+    if len(own) <= 5 and grey and any(max(rgb(v)) <= 9 for v in own) and any(min(rgb(v)) >= 30 for v in own):
+        return pack(31, 31, 31) if max(r, g, b) <= 9 else pack(6, 6, 6) if min(r, g, b) >= 28 else o
+    k = .2 if grey else .36
+    return pack(*(round(v * k) for v in (r, g, b)))
+
+
+# fonts on screens that write with the font's fill colour (entry 15, black in the theme; shadow 14). FONT_BASE: by the last
+# palette file loaded that isn't a font; FONT_PREV: by the one loaded just before
+FONT_FILL = {14: 11, 15: 31}
+FONT_BASE = {(16, 7): [(110, 0), (183, 196), (118, 3)], (16, 8): [(225, 4)]}      # the move relearner's names and labels, the records' titles
+FONT_PREV = {(16, 8): [(88, 3)]}            # the Wi-Fi screens' title
+
+
+def narc_path(n):
+    """The archive with id n: the game's table has two pbr/ archives at 194 and 195, so from 196 on the folder number is id - 2"""
+    if n in (194, 195):
+        return ROOT + ('pbr/pokegra.narc', 'pbr/otherpoke.narc')[n - 194]
+    n -= 2 * (n > 195)
+    return ROOT + 'a/%d/%d/%d' % (n // 100, n // 10 % 10, n % 10)
 
 
 def members(path):
@@ -124,13 +263,16 @@ def main():
             by_ctx[(n, f, int(ctx))][i] = int(max(v.items(), key=lambda kv: kv[1])[0])
         for t, w in v.items():
             learned['%d,%d,%d' % (n, f, i)][t] += w
+    # (the field's window row, main row 13, as loaded after a door: its boxes - the elevator's floor, the save's - are
+    # filled with entry 15, black; the shops' item description, white, is in their pages: family.py)
+    by_ctx.pop((16, 7, 14014), None)
     owner = {}                                   # (narc, file, idx) -> colour, any screen (palettes of unseen screens)
     for k, v in learned.items():
         owner[tuple(map(int, k.split(',')))] = int(max(v.items(), key=lambda kv: kv[1])[0])
-    narcs = sorted({k[0] for k in owner} | {n for n in range(0, 300) if os.path.exists(ROOT + 'a/%d/%d/%d' % (n // 100, n // 10 % 10, n % 10))})
+    narcs = sorted({k[0] for k in owner} | {n for n in range(0, 300) if os.path.exists(narc_path(n))})
     pals = {}
     for n in narcs:
-        p = ROOT + 'a/%d/%d/%d' % (n // 100, n // 10 % 10, n % 10)
+        p = narc_path(n)
         if not os.path.exists(p):
             continue
         for f, b in enumerate(members(p)):
@@ -140,15 +282,32 @@ def main():
     # Pokegear skins 2-6: the same palette layout as skin 1 (the owner's design), one file further per skin. Each entry
     # follows the owner's change of skin 1: made neutral (black / grey / white text) = the same colour; kept = the
     # skin's own colour; darkened or lightened = the skin's colour by the same change of lightness
+    skin_new = {}
     for n, base in SKIN_FILES:
         for k in range(1, 6):
             f = base + k
             if (n, base) not in pals or (n, f) not in pals:
                 continue
+            for i, a2 in enumerate(pals[(n, f)]):          # (an entry the owner's pictures of skin 1 don't show)
+                if (n, base, i) not in owner and max(rgb(a2)) - min(rgb(a2)) > 3:
+                    skin_new[(n, f, i)] = a2 & 0x7FFF
             for i, b in enumerate(pals[(n, base)]):
                 if (n, base, i) not in owner or (n, f, i) in owner or i >= len(pals[(n, f)]):
                     continue
                 a, a2, o = rgb(b), rgb(pals[(n, f)][i]), rgb(owner[(n, base, i)])
+                # (the skins' layouts differ in places: 4's arrow buttons, 5's red panel, 6's buttons. A colour of the
+                # skin's own stays, wherever the owner's skin 1 has a white or grey; a white or grey at an entry that is
+                # something else in skin 1 gets as dark as the owner's whites and greys: 31 -> 7. Put in at the end only:
+                # the maps below go by the colours above)
+                if (n, f, i) in SKIN_FIX:
+                    skin_new[(n, f, i)] = pack(*SKIN_FIX[n, f, i])
+                elif max(a) - min(a) <= 3 < max(a2) - min(a2):
+                    skin_new[(n, f, i)] = pals[(n, f)][i] & 0x7FFF
+                # (skin 1's palest blue, made grey by the owner: another skin's strong colour there is no pale highlight)
+                elif max(o) - min(o) <= 3 < max(a) - min(a) and (max(a2) - min(a2) > 12 or 3 < max(a2) - min(a2) and max(a2) < 25):
+                    skin_new[(n, f, i)] = pals[(n, f)][i] & 0x7FFF
+                elif max(o) - min(o) <= 3 and max(o) < max(a) and max(a2) - min(a2) <= 3 and abs(max(a) - max(a2)) > 3:
+                    skin_new[(n, f, i)] = pack(*(round(c * 7 / 31) for c in a2)) if max(a2) > 12 else pals[(n, f)][i] & 0x7FFF
                 if owner[(n, base, i)] & 0x7FFF == b & 0x7FFF:
                     owner[(n, f, i)] = pals[(n, f)][i]
                 elif max(o) - min(o) <= 3:
@@ -233,6 +392,43 @@ def main():
         kr, kg, kb = rgb(best); tr, tg, tb = rgb(g_map[best])
         return pack(tr + r - kr, tg + g - kg, tb + b - kb)
 
+    pl_ = [(lum(pals[PLACES[:2]][i]), lum(t)) for (n, f, i), t in owner.items() if (n, f) == PLACES[:2] and i >= 8]
+
+    def place(o):
+        l = lum(o)
+        if not pl_ or l < 2:
+            return o
+        a, b_ = min(pl_, key=lambda q: abs(q[0] - l))
+        return pack(*(round(v * b_ / a) for v in rgb(o)))
+
+    def like(n, f, i, o):
+        # (None: that entry isn't in the palette it is like, or not decided by the owner there)
+        n2, f2 = LIKE[(n, f)]
+        base, done = pals.get((n2, f2)), loaded.get((n2, f2, None))
+        if base is None or done is None or i >= len(base):
+            return None
+        b, t = base[i] & 0x7FFF, done[i] & 0x7FFF
+        if n == 49:
+            # the card's strip (row 6, one colour on the card without stars): what differs from it there is a star;
+            # the frame line (59): the owner drew it in the strip's colour
+            strip = pals[(n, f)][16] & 0x7FFF      # (row 1's first colour: the strip's; row 6 may be all stars)
+            if i // 16 == 6 and i % 16 and o != strip:
+                return o
+            if i == 59 and t == base[97] & 0x7FFF:
+                return strip if lum(strip) >= 10 else pals[(n, f)][97] & 0x7FFF   # (the black card's: its stars')
+        if lum(b) < 2 and lum(o) >= 4:
+            return None                                # (unused there)
+        if o == b:
+            return t
+        if (n2, f2, i) not in owner:
+            return None
+        if t == b:
+            return o
+        if max(rgb(t)) - min(rgb(t)) <= 3:
+            return t
+        k = (sum(rgb(t)) + 1) / (sum(rgb(b)) + 1)
+        return pack(*(round(v * k) for v in rgb(o)))
+
     changed = {n for (n, f, i), t in owner.items() if (n, f) in pals and i < len(pals[(n, f)]) and t != pals[(n, f)][i] & 0x7FFF}
     fill_archives = (changed | EXTRA_UI) - ART
     print('filled archives:', sorted(fill_archives))
@@ -247,11 +443,21 @@ def main():
         for i, o in enumerate(c):
             if (n, f, i) in owner:
                 new[i] = owner[(n, f, i)] | (o & 0x8000); stats['owner'] += 1
-            elif (n, f, i) in KEEP:
+            elif (n, f, i) in KEEP or i // 16 in ARTROWS.get((n, f), ()):
                 stats['kept'] += 1
+            elif (n, f) in LIKE and like(n, f, i, o & 0x7FFF) is not None:
+                new[i] = like(n, f, i, o & 0x7FFF) | (o & 0x8000); stats['like'] += 1
+            elif n == PLACES[0] and f in PLACES[2] and i % 16 >= 3:
+                new[i] = place(o & 0x7FFF) | (o & 0x8000); stats['places'] += 1
+            elif (n, f) in EVEN and i % 16:
+                new[i] = pack(*(round(v * EVEN[(n, f)]) for v in rgb(o))) | (o & 0x8000)
+            elif i // 16 in DARK.get((n, f), ()):
+                new[i] = dark(o & 0x7FFF, c[i & ~15:(i & ~15) + 16]) | (o & 0x8000); stats['dark'] += 1
             elif n in fill_archives and (n, f) not in NOFILL:
                 new[i] = fill(n, f, o & 0x7FFF, i) | (o & 0x8000); stats['filled' if new[i] != o else 'kept'] += 1
         for i in range(len(new)):
+            if (n, f, i) in skin_new:
+                new[i] = skin_new[(n, f, i)] | (c[i] & 0x8000)
             if (n, f, i) in RULES:
                 new[i] = RULES[(n, f, i)] | (c[i] & 0x8000)
         if (n, f) in ROWCOPY:
@@ -274,6 +480,16 @@ def main():
                 if var != new:
                     entries.append(((n << 16) | f, ctx, STARTS[(n, f)], var)); stats['screen versions'] += 1
                 loaded[(n, f, ctx)] = var
+            for src, bit in ((FONT_BASE, 0x10000), (FONT_PREV, 0)):
+                for a_, b_ in src.get((n, f), ()):
+                    ctx = bit | (a_ * 0x9E37 + b_ * 0x79B9) & 0xFFFF
+                    var = list(loaded.get((n, f, ctx), new))
+                    for i, g_ in FONT_FILL.items():
+                        var[i] = pack(g_, g_, g_)
+                    var[1], var[2] = pack(31, 31, 31), pack(11, 11, 11)
+                    entries = [e_ for e_ in entries if e_[:2] != ((n << 16) | f, ctx)]
+                    entries.append(((n << 16) | f, ctx, STARTS[(n, f)], var))
+                    loaded[(n, f, ctx)] = var
     entries.sort()
     mask = [0] * 10
     for key, _, _, _ in entries:
@@ -365,11 +581,32 @@ def pages(loaded):
         sets = [{(addr - 0x06000000) | half << 23 | frm << 24 | to << 28 for addr, half, frm, to in screens[n].get('vpatch', [])}
                 for n in names]
         vpatch[sg] = sorted(set.intersection(*sets)) if sets else []
+        # Check Moves: the game code (src/battle/rh_hptext.c RH_BattleMoves) gives the four buttons' rows their moves' type
+        # colours, at entries 1, 2, 5, 6, 8: the owner's picture's own (at 6 - 10) only for the moves in it
+        if '72_battle_check_moves.png' in names:
+            own_ = {7: 1, 9: 2, 10: 5}
+            vpatch[sg] = sorted({v & 0x0FFFFFFF | own_.get(v >> 28, v >> 28) << 28 for v in vpatch[sg]})
     ipatch = collections.defaultdict(dict)     # fingerprint -> {palette RAM index: colour} (src/rh_theme.c SetIndex)
     for sg, names in group.items():
         cols = collections.defaultdict(set)
         for n in names:
+            fol = dict(map(tuple, screens[n].get('follow', [])))
             for i, c in screens[n].get('ipatch', []):
+                # the trainer card (narc 49 file 0 = 512-767): what its palette already has is not patched again - the
+                # cards with stars (files 1-24) got the plain card's red lines and lost their stars
+                if n[:3] in ('32_', '33_') and 512 <= i < 768 and c & 0x7FFF == loaded[(49, 0, None)][i - 512] & 0x7FFF:
+                    continue
+                # (the battle's lower screen likewise: 7 file 247 is the grass one, the other places have their own)
+                if n[:2] in ('60', '61', '66', '67', '68') and 520 <= i < 528 \
+                        and c & 0x7FFF == loaded[(7, 247, None)][i - 512] & 0x7FFF:
+                    continue
+                # (Check Moves' buttons: the code's type colours, see vpatch above - the picture's fought them, a flicker)
+                if n[:3] == '72_' and i // 16 in (32 + 12, 32 + 7, 32 + 8, 32 + 10) and i % 16 in (1, 2, 5, 6, 7, 8, 9, 10):
+                    continue
+                # (its panels behind the buttons, tools/rh/amoled/family.py 'follow': bit 29, they follow the place's
+                # background; bits 26, 27: its entry 523, 522 or 521)
+                if i in fol:
+                    c = c & 0x7FFF | 0x20000000 | fol[i] - 1 << 26
                 cols[i].add(c)
         ipatch[sg] = {i: next(iter(cs)) for i, cs in cols.items() if len(cs) == 1}
         # colour links (tools/rh/amoled/learn.py): the entry takes another entry's colour each frame (bit 31)
@@ -454,9 +691,26 @@ def pages(loaded):
         offs.append(base_off + len(data))
         pairs = list(per_sig.get(sg, {}))
         data += struct.pack('<I', len(pairs)) + b''.join(struct.pack('<II', a, b) for a, b in pairs)
-        vp = sorted(set(vpatch.get(sg, [])), key=lambda v: (v & 0x7FFFFF, v))[:8192]     # by address (ScreenSig searches
-        # it); the theme loads at most 8192 per screen (more: the first 8192, not none)
-        data += struct.pack('<I', len(vp)) + b''.join(struct.pack('<I', v) for v in vp)
+        # by address (ScreenSig searches it), a VRAM word each: its number, which of its 4 pixels, what they were, are (two
+        # patches of one pixel - from different entries: two words); the theme loads at most 8192 per screen
+        words, seen_ = [], set()
+        for v in sorted(set(vpatch.get(sg, [])), key=lambda v: (v & 0x7FFFFF, v)):
+            # (one pixel, one entry, two targets - Check Moves, where every button's row has the owner's colours at entries
+            # of its own: the lowest only, the ones src/battle/rh_hptext.c RH_BattleMoves gives each move's type)
+            if v & 0x0FFFFFFF in seen_:
+                continue
+            seen_.add(v & 0x0FFFFFFF)
+            wa, n4 = (v & 0x7FFFFF) >> 1, (v & 1) * 2 + (v >> 23 & 1)
+            w_ = next((w_ for w_ in reversed(words[-4:]) if w_[0] == wa and not w_[1] >> n4 & 1), None)
+            if w_ is None:
+                w_ = [wa, 0, 0, 0]
+                words.append(w_)
+            w_[1] |= 1 << n4
+            w_[2] |= (v >> 24 & 15) << 4 * n4
+            w_[3] |= (v >> 28) << 4 * n4
+        words = words[:8192]
+        data += struct.pack('<I', len(words)) + b''.join(struct.pack('<I', w_[0] | w_[1] << 22) for w_ in words) \
+            + b''.join(struct.pack('<H', w_[2]) for w_ in words) + b''.join(struct.pack('<H', w_[3]) for w_ in words)
         ip = sorted(ipatch.get(sg, {}).items())
         data += struct.pack('<I', len(ip)) + b''.join(struct.pack('<I', i << 16 | c) for i, c in ip)
         rg = sorted(regs.get(sg, {}).items())
@@ -481,6 +735,8 @@ def pages(loaded):
     for name, sc in screens.items():
         if 'fuzzy' in sc:
             fz.add((sc.get('base', sc['sig']),) + tuple(sc['fuzzy']))
+            for q in sc.get('fuzzy_more', []):          # (the same page while the game is still switching to it)
+                fz.add((sc.get('base', sc['sig']),) + tuple(q))
     fuzzy = b''.join(struct.pack('<II48H', *v) for v in sorted(fz))
     out = bytearray(b'RHPG' + struct.pack('<III', len(sigs), len(rows), base_off + len(data)))
     for sg, off in zip(sigs, offs):

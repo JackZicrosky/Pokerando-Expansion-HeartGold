@@ -25,18 +25,39 @@ static inline struct RhPalBuf *ResidentData(const void *sym)
 static u32 sPalDiff[32], sPalMode, sPalRows;
 static volatile u32 sPalCommit;
 #define PAL ((vu16 *)0x05000000)
-#define PAL_LIST 160                // (colours not their buffer's - no buffer: the battle's lower screen, the field menu's
+#define PAL_LIST 250                // (colours not their buffer's - no buffer: the battle's lower screen, the field menu's
 static u32 sPalList[PAL_LIST], sPalListN;  // sprites, 137 at once - kept here: an entry at most once, its last colour)
-static u32 sPalIn[32];              // (the entries in the list)
+static u8 sPalAt[1024];              // (the entries in the list)
 static u32 *PalPending(u32 idx)
 {
-    u32 i;
-    if (sPalIn[idx >> 5] >> (idx & 31) & 1)
-        for (i = 0; i < sPalListN; i++)
-            if (sPalList[i] >> 16 == idx)
-                return &sPalList[i];
-    return NULL;
+    return sPalAt[idx] != 0 ? &sPalList[sPalAt[idx] - 1] : NULL;
 }
+// the game's live palette buffers of the palette an entry is in: looked up once a pass, not for every colour (a page's 230
+// colours, each through all 24 buffers a few times, took most of a frame)
+static u32 sLvKey;
+static u8 sLv[4][4], sLvN[4];
+static u32 sPassNo;                 // (ThemeTask's runs, vertical blanks: when to look again)
+static u32 LiveBufs(u32 idx)        // (how many; they are sLv[idx >> 8])
+{
+    static const u8 sPalOf[4] = { 0, 2, 1, 3 };        // (buffer id -> its 256 entries' place)
+    u32 i, k;
+    u8 n[4] = { 0, 0, 0, 0 };
+    if (sLvKey != sPassNo + 1)
+    {
+        for (i = 0; i < PG_MAX_BUFS; i++)
+            if (sBufs[i].unfaded != NULL && sBufs[i].id < 4 && BufLive(i))
+            {
+                k = sPalOf[sBufs[i].id];
+                if (n[k] < 4)
+                    sLv[k][n[k]++] = (u8)i;
+            }
+        for (k = 0; k < 4; k++)
+            sLvN[k] = n[k];
+        sLvKey = sPassNo + 1;
+    }
+    return sLvN[idx >> 8];
+}
+#define FOR_BUFS(i, idx) for (u32 q_ = 0, n_ = LiveBufs(idx); q_ < n_ && ((i) = sLv[(idx) >> 8][q_], 1); q_++)
 static void PalW(u32 idx, u32 v)
 {
     u32 *p = PalPending(idx);
@@ -47,7 +68,7 @@ static void PalW(u32 idx, u32 v)
     else if (sPalMode && sPalListN < PAL_LIST)
     {
         sPalList[sPalListN++] = idx << 16 | (v & 0xFFFF);
-        sPalIn[idx >> 5] |= 1u << (idx & 31);
+        sPalAt[idx] = (u8)sPalListN;
     }
     else
         PAL[idx] = (u16)v;
@@ -60,15 +81,14 @@ static u32 PalR(u32 idx)
 }
 static void SetIndexB(u32 idx, u32 c)        // (SetIndex, src/rh_theme.c, through PalW)
 {
-    static const u8 sBufFor[4] = { 0, 2, 1, 3 };
-    u32 i, id = sBufFor[idx >> 8], off = idx & 255;
+    u32 i, off = idx & 255;
     if (!sPalMode)
     {
         SetIndex(idx, c);
         return;
     }
-    for (i = 0; i < PG_MAX_BUFS; i++)
-        if (BufLive(i) && sBufs[i].id == id && off * 2 < sBufs[i].size)
+    FOR_BUFS(i, idx)
+        if (off * 2 < sBufs[i].size)
         {
             ((u16 *)sBufs[i].unfaded)[off] = (u16)c;
             ((u16 *)sBufs[i].faded)[off] = (u16)c;
@@ -120,11 +140,15 @@ static BOOL IsArt(u32 narcId)
 // loading, but every screen loads its palettes in the same order: the palette read just before identifies it.
 // sPrevious = a hash of the last themed palette read (whole non-art files, and partial reads of table files).
 static u16 sPrevious;
+static u16 sBase;           // the same of the last one that isn't a font (archive 16): FONT_BASE versions of the fonts
+#define FONT_BASE 0x10000
 
 static u32 NextContext(u32 narcId, s32 fileId)
 {
     u32 ctx = sPrevious;
     sPrevious = (u16)(narcId * 0x9E37 + (u32)fileId * 0x79B9);
+    if (narcId != 16)
+        sBase = sPrevious;
     return ctx;
 }
 
@@ -298,6 +322,9 @@ static void ThemeRead_(u32 narcId, s32 fileId, u32 offset, u32 size, u8 *dst, BO
         u32 s2, c2, p2 = AmoledFind(file, narcId, fileId, ctx, &s2, &c2);
         if (p2 != 0)
             pos = p2;
+        // (fonts: a screen that writes with the font's fill colour has its own version of them)
+        if (narcId == 16 && (p2 = AmoledFind(file, narcId, fileId, FONT_BASE | sBase, &s2, &c2)) != 0)
+            pos = p2;
     }
     if (a < b && !((a - start) & 1))
     {
@@ -351,18 +378,41 @@ static void ThemeCodeColours(void)
 #define CreateSysTask_ ((void *(*)(void (*)(void *, void *), void *, u32))(0x0200E320 | 1))
 struct RhScreenSig gRhScreenSig = { 0x47534852 /* "RHSG" */, 0, 0, 0, 0, 0, 0, 0, 0, { 0 } };   // (dbg, test builds: bit 0 no ThemeTask, 1 no RegTask, 2 no ThemeOam)   // (the test tools read it)
 static BOOL sTaskMade;
-static u32 *sPatch;         // the shown screen's tile patches (see TilePatches), sorted by address
+static u32 *sPatch;         // the shown screen's tile patches (see TilePatches), one a VRAM word, sorted by address
 static u32 sPatchCount;
-static u16 *sPatchVal;       // each patched VRAM word as the theme left it (after sPatch's items), for the undo
+static u16 *sPatchVal;      // each word as the theme left it (after sPatch's items, then what its pixels were, are), for the undo
+#define PATCH_BYTES 10
+#define PA(k)   ((k) & 0x3FFFFF)                                // (its word from 0x06000000)
+#define PW(k)   ((vu16 *)(0x06000000 + PA(k) * 2))
+static const u16 sNib[16] = { 0, 0xF, 0xF0, 0xFF, 0xF00, 0xF0F, 0xFF0, 0xFFF, 0xF000, 0xF00F, 0xF0F0, 0xF0FF, 0xFF00, 0xFF0F, 0xFFF0, 0xFFFF };
+#define PM(k)   sNib[(k) >> 22 & 15]                            // (its pixels)
+#define PO(k)   sNib[(k) >> 26 & 15]                            // (those the theme changed)
+// the pixels (4 bits each) in which two words agree
+static u32 NibSame(u32 a, u32 b)
+{
+    a ^= b;
+    a |= a >> 1;
+    a |= a >> 2;
+    return (~a & 0x1111) * 15;
+}
+static u32 PatchOwn(u32 k, u32 m)      // (k with the changed pixels m)
+{
+    m &= 0x1111;
+    return (k & 0x03FFFFFF) | ((m | m >> 3 | m >> 6 | m >> 9) & 15) << 26;
+}
 u32 sCmMap;                 // the battle Check Moves map re-pointed at its type rows (src/battle/rh_hptext.c), or 0
 
 // Each map's quick checksum (as it is, theme's patches and all) and its part of the fingerprint: a map is fingerprinted
 // the long way only when its checksum changes (they rarely do; every cell the long way each frame overran the
 // vertical blank and slowed the game down)
-static u32 sMapQuick[8], sMapHash[8];
+// (the last 4 states of each map: the battle party screen's blinking cursor redraws its slots, two states in turn - read
+// again in full each time, ~500 scanlines, the game missed a frame)
+#define MAP_WAYS 4
+static u32 sMapQuick[8][MAP_WAYS], sMapHash[8][MAP_WAYS];
+static u8 sMapWay[8];
 // and its 6 region hashes (rows 0-7 / 8-15 / 16-23 x columns 0-15 / 16-31; palette bits left out, tile numbers as steps
 // from the region's cell before): the shown screen's layer setup and regions, for FuzzyFind (tools/rh/amoled/sigpy.py)
-static u16 sMapReg[8][6];
+static u16 sMapReg[8][MAP_WAYS][6];
 static u32 sCurCfg;
 // the game's map buffers about to be copied in the next vertical blank (EarlyTask): read in place of VRAM
 static const u16 *sOvr[8];
@@ -399,23 +449,26 @@ static u32 ScreenSig(void)
                 }
                 q = ((q0 * 3 ^ q1) * 5 ^ q2) * 7 ^ q3;
             }
-            if (q == sMapQuick[eng * 4 + bg])
+            u32 mi = eng * 4 + bg, wy;
+            for (wy = 0; wy < MAP_WAYS && sMapQuick[mi][wy] != q; wy++)
+                ;
+            if (wy < MAP_WAYS)
             {
-                h = (h ^ sMapHash[eng * 4 + bg]) * 16777619u;
+                h = (h ^ sMapHash[mi][wy]) * 16777619u;
                 for (i = 0; i < 6 && nl < 8; i++)
-                    sCurReg[nl * 6 + i] = sMapReg[eng * 4 + bg][i];
+                    sCurReg[nl * 6 + i] = sMapReg[mi][wy][i];
                 nl++;
                 continue;
             }
             // tile patches on the map (palette numbers / tile numbers of cells, "map patches"): hashed as the game
             // drew them. The patches are sorted by address like the map: found once, then walked along with it
             {
-                u32 a = (u32)map - 0x06000000, k, hi = sPatchCount;
+                u32 a = ((u32)map - 0x06000000) / 2, k, hi = sPatchCount;
                 lo = 0;
                 while (lo < hi)
                 {
                     k = (lo + hi) / 2;
-                    if ((sPatch[k] & 0x7FFFFF) < a)
+                    if (PA(sPatch[k]) < a)
                         lo = k + 1;
                     else
                         hi = k;
@@ -429,12 +482,12 @@ static u32 ScreenSig(void)
             prev = 0;
             hb = 2166136261u;
             u32 hr[6] = { 2166136261u, 2166136261u, 2166136261u, 2166136261u, 2166136261u, 2166136261u };
-            u16 pr[6] = { 0, 0, 0, 0, 0, 0 };
+            u16 pr[6] = { 0, 0, 0, 0, 0, 0 }, pf[6] = { 0, 0, 0, 0, 0, 0 };
             {
                 // (a half row of 16 cells at a time: its region's hash and tile step in locals, the next patch's
                 // address kept - a look at the patch list and the region arrays for every cell made a changed screen
                 // take 120-170 scanlines to fingerprint; the hash is the same)
-                u32 base = (u32)map - 0x06000000, nextp = lo < sPatchCount ? sPatch[lo] & 0x7FFFFF : 0xFFFFFFFF, hrr, prr, c0;
+                u32 base = ((u32)map - 0x06000000) / 2, nextp = lo < sPatchCount ? PA(sPatch[lo]) : 0xFFFFFFFF, hrr, prr, c0;
                 for (i = 0; i < 0x600 / 2; i += 16)
                 {
                     u32 r = (i >> 8) * 2 + ((i & 31) >= 16), j;
@@ -442,27 +495,28 @@ static u32 ScreenSig(void)
                     for (j = i, c0 = i + 16; j < c0; j++)
                     {
                         u32 e = rd[j], t, f, ft;
-                        if (nextp < base + 2 * j + 2)
+                        if (nextp <= base + j)
                         {
-                            u32 a = base + 2 * j;
-                            for (; lo < sPatchCount && (sPatch[lo] & 0x7FFFFF) < a; lo++)
+                            u32 a = base + j;
+                            for (; lo < sPatchCount && PA(sPatch[lo]) < a; lo++)
                                 ;
-                            for (; lo < sPatchCount && (sPatch[lo] & 0x7FFFFF) < a + 2; lo++)
-                            {
-                                u32 p = sPatch[lo], sh = (p & 1) * 8 + (p >> 23 & 1) * 4;
+                            for (; lo < sPatchCount && PA(sPatch[lo]) == a; lo++)
                                 // (only a word still as the theme left it: one the game has just drawn again - the
                                 // battle's FIGHT button pressed - is the game's as it is)
-                                if (sPatchVal != NULL && rd[j] != sPatchVal[lo])
-                                    continue;
-                                if ((e >> sh & 15) == (p >> 28 & 15))
-                                    e = (e & ~(15u << sh)) | (p >> 24 & 15) << sh;
-                            }
-                            nextp = lo < sPatchCount ? sPatch[lo] & 0x7FFFFF : 0xFFFFFFFF;
+                                if (rd[j] == sPatchVal[lo])
+                                {
+                                    const u16 *f_ = (const u16 *)(sPatch + sPatchCount) + lo;
+                                    u32 m = PO(sPatch[lo]) & NibSame(e, f_[sPatchCount]);
+                                    e = (e & ~m) | (f_[0] & m);
+                                }
+                            nextp = lo < sPatchCount ? PA(sPatch[lo]) : 0xFFFFFFFF;
                         }
                         f = e & 0x0FFF; ft = f & 0x3FF;
                         if (ft != 0)
                         {
-                            f = (f & ~0x3FFu) | ((ft - prr) & 0x3FF);
+                            if (prr == 0)
+                                pf[r] = ft;
+                            f = (f & ~0x3FFu) | ((ft - (prr != 0 ? prr : ft - 1)) & 0x3FF);   // (the region's first tile: any, text gets its tiles where there is room)
                             prr = ft;
                         }
                         hrr = (hrr ^ f) * 16777619u;
@@ -478,14 +532,15 @@ static u32 ScreenSig(void)
                     hr[r] = hrr; pr[r] = (u16)prr;
                 }
             }
-            sMapQuick[eng * 4 + bg] = q;
-            sMapHash[eng * 4 + bg] = hb;
+            wy = sMapWay[mi]++ % MAP_WAYS;
+            sMapQuick[mi][wy] = q;
+            sMapHash[mi][wy] = hb;
             h = (h ^ hb) * 16777619u;
             for (i = 0; i < 6; i++)
             {
-                sMapReg[eng * 4 + bg][i] = (u16)(hr[i] ^ hr[i] >> 16);
+                sMapReg[mi][wy][i] = (u16)(hr[i] ^ hr[i] >> 16) ^ (u16)((pf[i] ^ pf[i] >> 4 ^ pf[i] >> 8) << 12);   // (its first tile: the top 4 bits, FuzzyScore)
                 if (nl < 8)
-                    sCurReg[nl * 6 + i] = sMapReg[eng * 4 + bg][i];
+                    sCurReg[nl * 6 + i] = sMapReg[mi][wy][i];
             }
             nl++;
         }
@@ -528,8 +583,9 @@ static void ReplaceRows(u32 *w, u32 *end, struct PgRow *row, u32 n, u32 bloom)
 
 // Tile patches: where the owner gave pixels that share a palette entry different colours on one screen, those pixels'
 // tile data (background or sprite VRAM, 4bpp) are pointed at a spare entry of the same palette row, which the
-// screen's palette version colours. Each patch: VRAM offset from 0x06000000 (bits 0-22), which half of the byte (23),
-// the entry it had (24-27), the spare one (28-31). Re-applied every frame while the screen shows (the game may redraw), undone
+// screen's palette version colours. Each patch is one VRAM word: its number from 0x06000000 (bits 0-21), which of its 4
+// pixels (22-25; 26-29: those the theme changed), then (each in a list of its own: sPatch + sPatchCount) the entries they
+// had, the spare ones, and the word as the theme left it. Re-applied every frame while the screen shows (the game may redraw), undone
 // when it changes.
 static BOOL sPatchNew;           // (a new page's patches: not gone through yet)
 static void TilePatches(BOOL undo);
@@ -539,6 +595,13 @@ static u32 *sOldPatch;
 static u16 *sOldVal;
 static u32 sOldCount;            // (0: undone; the memory is given back in the main loop, OldFree)
 static u32 sOldBytes;            // (its memory: the page being loaded may count on it, PageAlloc)
+static BOOL sOldWait;            // (undone after the game's map copies, ThemeBg: found before its maps show; else RegTask)
+static struct ObjCopy *sOldObj;  // the last screen's sprite entries: its overlay sprites leave the same way (OldObjDone)
+static u32 sOldObjCount;         // (0: done; the memory goes in the main loop, OldFree)
+static void OldObjDone(void);
+static BOOL sOvLeave;            // (the maps about to be copied are not the shown page's: its overlay sprites go with them)
+static u32 sOvHid;               // (the overlay sprites hidden so, until the page is seen again or goes)
+static void OverlaysHide(void);
 static void OldUndo(void)
 {
     u32 *p = sPatch, n = sPatchCount;
@@ -557,70 +620,94 @@ static void OldFree(void)
     if (sOldPatch != NULL)
         Heap_Free(sOldPatch);
     sOldPatch = NULL;
+    OldObjDone();
+    if (sOldObj != NULL)
+        Heap_Free(sOldObj);
+    sOldObj = NULL;
     sOldBytes = 0;
 }
 static void TilePatches(BOOL undo)
 {
-    u32 i, lastA = 0, w = 0, skip = 0;
+    u32 i, n = sPatchCount, skip = 0, lastA = 0xFFFFFFFF, was = 0;
+    u32 *k = sPatch;
+    const u16 *f = (const u16 *)(k + n), *t = f + n;
+    u16 *v = sPatchVal;
     if (!undo && !sPatchNew)
     {
-        // (no pixel left that has the entry a patch replaces: nothing to do - this runs every vertical blank, before the
-        // game's own copies)
-        for (i = 0; i < sPatchCount; i++)
-        {
-            u32 v = sPatch[i], e = v & 0x7FFFFE, from = v >> 24 & 15;
-            if (e != lastA || i == 0)
-            {
-                lastA = e;
-                w = *(vu16 *)(0x06000000 + e);
-            }
-            if ((w >> ((v & 1) * 8 + (v >> 23 & 1) * 4) & 15) == from && from != v >> 28)
-                break;
-        }
-        if (i == sPatchCount)
+        // (every word still as the theme left it: nothing to do - this runs every vertical blank, before the game's own
+        // copies)
+        for (i = 0; i < n && *PW(k[i]) == v[i]; i++)
+            ;
+        if (i == n)
             return;
-        lastA = 0;
     }
     sPatchNew = FALSE;
-    for (i = 0; i < sPatchCount; i++)
+    for (i = 0; i < n; i++)
     {
-        u32 e = sPatch[i], a = 0x06000000 + (e & 0x7FFFFF), sh = (a & 1) * 8 + (e >> 23 & 1) * 4;
-        vu16 *b = (vu16 *)(a & ~1u);             // (VRAM takes no byte writes)
-        u32 from = undo ? e >> 28 & 15 : e >> 24 & 15, to = undo ? e >> 24 & 15 : e >> 28 & 15;
-        if ((a & ~1u) != lastA)
+        vu16 *b = PW(k[i]);                      // (VRAM takes no byte writes)
+        u32 a = PA(k[i]), w = *b, m, own;
+        if (a != lastA)
         {
-            lastA = a & ~1u;
-            w = *b;                              // (the word as it was, before its patches)
+            lastA = a;
+            was = w;                             // (the word as it was, before its patches - it may have two)
         }
+        own = v[i] == was ? PO(k[i]) : 0;
         if (undo)
         {
             // only the pixels the theme changed, in words still as it left them: the game may already have drawn the
             // next screen there, with pixels that happen to equal a patched one (that broke the next screen's maps,
             // and the field menu's icons after the bag: undone where they had never been patched)
-            if (sPatchVal[i] == w && (*b >> sh & 15) == from)
-                *b = (u16)((*b & ~(15u << sh)) | to << sh);
+            m = own & NibSame(w, t[i]);
+            if (m != 0)
+                *b = (u16)((w & ~m) | (f[i] & m));
             continue;
         }
         // (from = to: a check, not a patch - the pixel must be that, else the patches of the 32x32 sprite that starts
         // there are left out: the field menu's registered item, another item has other pixels)
-        if (from == to && (*b >> sh & 15) != from)
-            skip = a + 512;
+        m = PM(k[i]) & NibSame(f[i], t[i]);
+        if (m & ~NibSame(w, f[i]))
+            skip = a + 256;
         if (a < skip)
-            sPatchVal[i] = FALSE;
-        else if (from != to && (*b >> sh & 15) == from)
-        {
-            *b = (u16)((*b & ~(15u << sh)) | to << sh);
-            sPatchVal[i] = TRUE;
-        }
+            own = 0;
         else
-            sPatchVal[i] = sPatchVal[i] == w;    // (patched before and not drawn again since)
-    }
-    if (!undo)
-        for (i = 0; i < sPatchCount; i++)        // (the word as the theme leaves it, or never a match: not patched)
         {
-            u32 v = *(vu16 *)((0x06000000 + (sPatch[i] & 0x7FFFFF)) & ~1u);
-            sPatchVal[i] = (u16)(sPatchVal[i] ? v : ~v);
+            m = PM(k[i]) & ~m & NibSame(w, f[i]);
+            if (m != 0)
+            {
+                *b = (u16)(w = (w & ~m) | (t[i] & m));
+                own |= m;
+                u32 j;
+                for (j = i; j-- > 0 && PA(k[j]) == a;)
+                    v[j] = (u16)w;
+            }
         }
+        k[i] = PatchOwn(k[i], own);
+        v[i] = (u16)w;
+    }
+}
+
+// The new page's patches that the last one, still held, has too: carried over as they are, neither undone nor made again (the
+// battle menu's buttons: 470 of 578 pixels are the same from one stage to the next)
+static void PatchKeep(void)
+{
+    u32 i, j = 0, n = sPatchCount, o = sOldCount;
+    const u16 *f = (const u16 *)(sPatch + n), *g = (const u16 *)(sOldPatch + o);
+    for (i = 0; i < n && o != 0; i++)
+    {
+        u32 a = PA(sPatch[i]);
+        while (j < o && PA(sOldPatch[j]) < a)
+            j++;
+        if (j == o)
+            break;
+        if ((sOldPatch[j] ^ sPatch[i]) << 6 == 0 && f[i] == g[j] && f[i + n] == g[j + o]
+            && (j + 1 == o || PA(sOldPatch[j + 1]) != a) && (i + 1 == n || PA(sPatch[i + 1]) != a)
+            && (j == 0 || PA(sOldPatch[j - 1]) != a))
+        {
+            sPatch[i] = sOldPatch[j];
+            sPatchVal[i] = sOldVal[j];
+            sOldPatch[j] = PatchOwn(sOldPatch[j], 0);
+        }
+    }
 }
 
 // Palette index patches: on a screen, colour c for palette RAM entry idx (0-1023: main BG, main OBJ, sub BG, sub
@@ -663,20 +750,20 @@ static void PalCommit(void)
     gRhScreenSig.t[7] = *(vu16 *)0x04000006;    // VPROBE (PalCommit)
 #endif
     for (i = 0; i < sPalListN; i++)
+    {
         PAL[sPalList[i] >> 16] = (u16)sPalList[i];
+        sPalAt[sPalList[i] >> 16] = 0;
+    }
     sPalListN = 0;
-    for (i = 0; i < 32; i++)
-        sPalIn[i] = 0;
     for (w = 0; w < 32; w++)
         if (sPalDiff[w] != 0)
         {
             // (the block's buffer looked up once: per colour it took 26 of the vertical blank's 71 lines, and the
             // game's maps and the tile patches after them came in while the top of the picture was drawn)
-            static const u8 sBufFor[4] = { 0, 2, 1, 3 };
-            u32 b, id = sBufFor[w >> 3], off = (w & 7) * 32, m = sPalDiff[w];
+            u32 b, off = (w & 7) * 32, m = sPalDiff[w];
             const u16 *src = NULL;
-            for (b = 0; b < PG_MAX_BUFS; b++)
-                if (sBufs[b].id == id && (off + 32) * 2 <= sBufs[b].size && BufLive(b))
+            FOR_BUFS(b, w * 32)
+                if ((off + 32) * 2 <= sBufs[b].size)
                 {
                     src = (const u16 *)sBufs[b].faded + off;
                     break;
@@ -703,6 +790,8 @@ static u32 sIndexCount;
 // an index patch's colour: its own, or (bit 31: a link) the colour another entry has now (palette RAM index in bits
 // 0-9: e.g. each bag pocket's colour, from the pocket's palette row the game loads)
 #define IdxWant(w) (((w) >> 31 ? PAL[(w) & 1023] & 0x7FFF : (w) & 0x7FFF) | IDX_MARK)
+static u32 sFrame;                             // (vertical blanks counted by RegTask)
+static u32 sHoldTick;               // (ThemeTask's runs)
 static u32 IdxWantC(u32 i, u32 c);
 static u32 *sRegs;         // register patches of the shown screen: (offset from 0x04000000 << 16 | value)
 static u32 sRegCount;
@@ -732,6 +821,34 @@ static u32 IdxWantC(u32 i, u32 c)
         if (c == box)
             return IDX_MARK;
     }
+    if (w >> 29 == 1)
+    {
+        // (bit 29: a panel behind the battle menu's buttons, half panel + three quarters of the background in Default:
+        // the owner's colour on grass, elsewhere it follows the place's background the same way: entry 523, or where the
+        // background's circle lies under it - bits 26, 27 - its 522 or 521; those are overlay sprites' colours)
+        static u32 sAt = 0xFFFFFFFF;
+        static s8 sByAll[3][3];
+        u32 k, v = 0;
+        const s8 *sBy = sByAll[w >> 26 & 3];
+        if (sAt != sFrame)
+        {
+            static const u8 grass[3][3] = { { 14, 19, 11 }, { 13, 14, 10 }, { 11, 12, 10 } };
+            u32 e;
+            for (e = 0; e < 3; e++)
+            {
+                u32 g = GetIndex(523 - e);
+                for (k = 0; k < 3; k++)
+                    sByAll[e][k] = (s8)((3 * ((s32)(g >> (5 * k) & 31) - grass[e][k]) + 2) >> 2);
+            }
+            sAt = sFrame;
+        }
+        for (k = 0; k < 3; k++)
+        {
+            s32 q = (s32)(w >> (5 * k) & 31) + sBy[k];
+            v |= (u32)(q < 0 ? 0 : q > 31 ? 31 : q) << (5 * k);
+        }
+        return v | IDX_MARK;
+    }
     return IdxWant(w);
 }
 
@@ -745,16 +862,96 @@ static u32 IdxWantC(u32 i, u32 c)
 // battle intro's flash (the battle's screens are recognised from their tile maps before their palettes come); 1 = the
 // row's faded copy is one colour while the unfaded isn't - the screen faded out (to black / white), its fade in still to
 // come, which then brings the theme's colour (Default: the battle's lower screen stays black until it fades in)
+// is the game fading the entry's row: most of its colours that aren't black differ from their unfaded copy (a row that is
+// all black unfaded: the whole block's). An entry the game has black looks the same faded or not - the battle bag and
+// party screens came up with the owner's colours of those entries at full brightness, two frames before their fade in
+static BOOL RowFading(u32 b, u32 off)
+{
+    static u32 sKey, sWas;
+    const u16 *un = (const u16 *)sBufs[b].unfaded, *fd = (const u16 *)sBufs[b].faded;
+    u32 key = (sFrame << 12 | sHoldTick << 28) ^ (b << 5 | off >> 4 | 0x800), k, n = 0, d = 0;
+    if (key == sKey)
+        return sWas;
+    for (k = off & ~15u; k < (off | 15) + 1; k++)
+        if ((k & 15) > 1 && (un[k] & 0x7FFF) != 0)
+        {
+            n++;
+            d += (un[k] & 0x7FFF) != (fd[k] & 0x7FFF);
+        }
+    if (n == 0)
+        for (k = 0; k < sBufs[b].size / 2; k++)
+            if ((k & 15) > 1 && (un[k] & 0x7FFF) != 0)
+            {
+                n++;
+                d += (un[k] & 0x7FFF) != (fd[k] & 0x7FFF);
+            }
+    sKey = key;
+    sWas = d * 2 > n;
+    return sWas;
+}
+
+// has the game loaded the entry's row (or, a row with nothing in it, the whole palette) into its buffers but not shown it
+// yet: palette RAM still black where the faded copy isn't. The owner's colour then goes into the buffers only - the game
+// brings it with its own (the battle bag's fade in: the owner's colours stood alone on black for two frames before it)
+static BOOL PalWaits(u32 idx)
+{
+    static u32 sKey, sWas;
+    u32 i, k, n = 0, off = idx & 255, key = (sFrame << 12 | sHoldTick << 28) ^ (idx >> 4 | 0x800);
+    if (key == sKey)
+        return sWas;
+    sKey = key;
+    sWas = FALSE;
+    FOR_BUFS(i, idx)
+        if (off * 2 < sBufs[i].size)
+        {
+            const u16 *fd = (const u16 *)sBufs[i].faded;
+            u32 lo = off & ~15u, hi = lo + 16;
+            for (;;)
+            {
+                for (k = lo; k < hi; k++)
+                    if ((k & 15) > 1 && (fd[k] & 0x7FFF) != 0 && !(fd[k] & IDX_MARK))
+                    {
+                        n++;
+                        if ((PAL[(idx & ~255u) + k] & 0x7FFF) != 0)
+                            return FALSE;          // (shown)
+                    }
+                if (n != 0 || hi - lo > 16)
+                    break;
+                lo = 0;
+                hi = sBufs[i].size / 2;
+            }
+            sWas = n != 0;
+            break;
+        }
+    return sWas;
+}
+static void SetIndexWaits(u32 idx, u32 c)      // (the buffers only)
+{
+    u32 i, off = idx & 255;
+    FOR_BUFS(i, idx)
+        if (off * 2 < sBufs[i].size)
+            ((u16 *)sBufs[i].unfaded)[off] = ((u16 *)sBufs[i].faded)[off] = (u16)c;
+}
+
+static BOOL IdxFading(u32 idx)
+{
+    u32 i, off = idx & 255;
+    FOR_BUFS(i, idx)
+        if (off * 2 < sBufs[i].size)
+            return RowFading(i, off);
+    return FALSE;
+}
+
 static void SetIndexKeepFade(u32 idx, u32 want, u32 old)
 {
-    static const u8 sBufFor[4] = { 0, 2, 1, 3 };
-    u32 i, id = sBufFor[idx >> 8], off = idx & 255, found = 0;
-    for (i = 0; i < PG_MAX_BUFS; i++)
-        if (BufLive(i) && sBufs[i].id == id && off * 2 < sBufs[i].size)
+    u32 i, off = idx & 255, found = 0;
+    FOR_BUFS(i, idx)
+        if (off * 2 < sBufs[i].size)
         {
             u16 *fd = (u16 *)sBufs[i].faded;
+            BOOL fade = (old & 0x7FFF) == 0 && RowFading(i, off);
             ((u16 *)sBufs[i].unfaded)[off] = (u16)want;
-            if (fd[off] == old)
+            if (((fd[off] ^ old) & 0x7FFF) == 0 && !fade)        // (a fade in brings the theme's colour without its mark)
             {
                 fd[off] = (u16)want;
                 PalW(idx, want);
@@ -767,16 +964,19 @@ static void SetIndexKeepFade(u32 idx, u32 want, u32 old)
 
 static BOOL FadedRowBlack(u32 idx)
 {
-    static const u8 sBufFor[4] = { 0, 2, 1, 3 };
-    u32 i, k, id = sBufFor[idx >> 8], r0 = idx & 0xF0;
-    for (i = 0; i < PG_MAX_BUFS; i++)
-        if (BufLive(i) && sBufs[i].id == id && (r0 + 16) * 2 <= sBufs[i].size)
+    u32 i, k, n = 0, r0 = idx & 0xF0;
+    FOR_BUFS(i, idx)
+        if ((r0 + 16) * 2 <= sBufs[i].size)
         {
             const u16 *fd = (const u16 *)sBufs[i].faded;
             for (k = 2; k < 16; k++)
-                if (fd[r0 + k] != 0)
+                if (fd[r0 + k] & IDX_MARK)         // (the theme's: the last page's, put on this row as the game loaded it)
+                    continue;
+                else if (fd[r0 + k] != 0)
                     return FALSE;
-            return TRUE;
+                else
+                    n++;
+            return n != 0;
         }
     return FALSE;
 }
@@ -857,10 +1057,13 @@ static u32 *PgFile(void)
 static u32 sFzSig[FZ_CACHE], sFzRes[FZ_CACHE], sFzNext;
 static u8 *sFzTable;
 static u32 sFzCount;
+#define FZ_CFGS 40
+static u32 sFzCfg[FZ_CFGS], sFzCfgs, sFzNew;   // the learned screens' layer setups, each once (sFzCfgs 0: not known yet)
+static BOOL sFzFull;                           // (more than FZ_CFGS of them: not used)
 static u32 FuzzyScore(const u8 *e, u32 *best, u32 *bm, u32 *tie)
 {
     const u16 *r = (const u16 *)(e + 8);
-    u32 i, tot = 0, m = 0;
+    u32 i, tot = 0, m = 0, x = 64;
     if (*(const u32 *)(e + 4) != sCurCfg)
         return 0;
     for (i = 0; i < 48; i++)
@@ -868,10 +1071,17 @@ static u32 FuzzyScore(const u8 *e, u32 *best, u32 *bm, u32 *tie)
         if ((r[i] == FZ_EMPTY || r[i] == 0) && (sCurReg[i] == FZ_EMPTY || sCurReg[i] == 0))
             continue;
         tot++;
-        m += r[i] == sCurReg[i];
+        // (the same cells, wherever their tiles are - the bag's texts sit elsewhere after an item was looked at -; as
+        // good as another screen: the one with the tiles in the same place, FIGHT and FIGHT pressed)
+        m += ((r[i] ^ sCurReg[i]) & 0x0FFF) == 0;
+        x += r[i] == sCurReg[i];
+        // (a part of the learned screen that is not here counts against it: talking, the menu's own page and not the
+        // open menu's, which has an info strip on the upper screen)
+        x -= ((r[i] ^ sCurReg[i]) & 0x0FFF) != 0 && r[i] != FZ_EMPTY && r[i] != 0;
     }
     if (tot == 0 || m * 4 < tot * 3)
         return 0;
+    m = m << 8 | x;
     if (m > *bm)
     {
         *bm = m; *best = *(const u32 *)e; *tie = 0;
@@ -887,19 +1097,78 @@ static u32 FuzzyFind(u32 sig)
     for (k = 0; k < FZ_CACHE; k++)
         if (sFzSig[k] == sig && sig != 0)
             return sFzRes[k];
-    if (sFzTable == NULL)              // (the table in memory, read once when the system heap has room: read from the
-    {                                  // card each time, a battle's animated maps made it lag; no room: tried again
-        static u32 sRetry;             // a while later, not on every fingerprint)
-        if ((sRetry++ & 63) != 0 || sFuzzyAt == 0 || (file = PgFile()) == NULL)
+    if (sFzTable == NULL)
+    {
+        // (the table in memory when the system heap has room: read from the card for every fingerprint, a battle's
+        // animated maps made it lag. A page that needs the room takes it (PageAlloc); then - tried again only on every
+        // 64th fingerprint - screens without an exact page stayed without one for a long time: the girl's bag after a
+        // while of menus. Now: nothing for a layer setup no learned screen has (sFzCfg, kept); the memory is asked for
+        // before the card; and no room: once the screen holds still, the list a few entries at a time from the card)
+        static u32 sRetry, sWait;
+        u32 buf[FZ_SIZE / 4 * 4], at, c;
+        if (sFuzzyAt == 0)
             return 0;
+        if (sFzCfgs != 0)
+        {
+            for (k = 0; k < sFzCfgs && sFzCfg[k] != sCurCfg; k++)
+                ;
+            if (k == sFzCfgs)
+                return 0;
+        }
+        // (from the card right away, unless the last time was under a third of a second ago - a battle's animated maps
+        // bring a new fingerprint every few frames: then once the screen holds still. Put off the first time, a pressed
+        // battle button lost the menu's page for as long as the game was loading)
+        if (sRetry != 0 && sFrame - sRetry < 20 && sig != sWait)
+        {
+            sWait = sig;
+            return 0;
+        }
+        sWait = sig;
+        sRetry = sFrame | 1;
+        if (sFzCount != 0)
+            sFzTable = SafeAlloc(sFzCount * FZ_SIZE);
+        if ((file = PgFile()) == NULL)
+        {
+            if (sFzTable != NULL)
+                Heap_Free(sFzTable);
+            sFzTable = NULL;
+            return 0;
+        }
         FS_SeekFile(file, sFuzzyAt, 0);
-        if (FS_ReadFile(file, &n, 4) != 4 || n == 0 || n > 512 || (sFzTable = SafeAlloc(n * FZ_SIZE)) == NULL)
-            return 0;
-        FS_ReadFile(file, sFzTable, n * FZ_SIZE);
+        if (FS_ReadFile(file, &n, 4) != 4 || n == 0 || n > 512)
+            n = 0;
+        if (n != 0 && sFzTable == NULL && sFzCount == 0)
+            sFzTable = SafeAlloc(n * FZ_SIZE);
         sFzCount = n;
+        if (sFzTable != NULL)
+            FS_ReadFile(file, sFzTable, n * FZ_SIZE);
+        for (at = 0; at < n && (sFzTable == NULL || sFzCfgs == 0); at += c)
+        {
+            const u8 *e = (const u8 *)buf;
+            c = n - at < 4 ? n - at : 4;
+            if (sFzTable != NULL)
+                e = sFzTable + at * FZ_SIZE;
+            else
+                FS_ReadFile(file, buf, c * FZ_SIZE);
+            for (k = 0; k < c; k++)
+            {
+                u32 g = *(const u32 *)(e + k * FZ_SIZE + 4), q;
+                if (sFzTable == NULL)
+                    FuzzyScore(e + k * FZ_SIZE, &best, &bm, &tie);
+                for (q = 0; q < sFzNew && sFzCfg[q] != g; q++)
+                    ;
+                if (q == sFzNew && sFzNew < FZ_CFGS)
+                    sFzCfg[sFzNew++] = g;
+                else if (q == sFzNew)
+                    sFzFull = TRUE;
+            }
+        }
+        if (!sFzFull)
+            sFzCfgs = sFzNew;
     }
-    for (k = 0; k < sFzCount; k++)
-        FuzzyScore(sFzTable + k * FZ_SIZE, &best, &bm, &tie);
+    if (sFzTable != NULL)
+        for (k = 0; k < sFzCount; k++)
+            FuzzyScore(sFzTable + k * FZ_SIZE, &best, &bm, &tie);
     k = sFzNext++ % FZ_CACHE;
     sFzSig[k] = sig;
     sFzRes[k] = tie ? 0 : best;
@@ -960,7 +1229,7 @@ static u32 sObjCopyCount;
 static void ObjCopyTiles(void);
 static void ObjCopies(u32 offset, u32 size, u16 *obuf);
 static u32 sRuleCalls;
-static u32 sFrame, sObjDone, sRuleFrame = 0xFFFFFFFF, sTilesFrame = 0xFFFFFFFF, sHookFrame = 0xFFFFFFFF, sHooked;       // (vertical blanks counted by RegTask; the frame ObjCopies last ran in)
+static u32 sObjDone, sRuleFrame = 0xFFFFFFFF, sTilesFrame = 0xFFFFFFFF, sHookFrame = 0xFFFFFFFF, sHooked;       // (vertical blanks counted by RegTask; the frame ObjCopies last ran in)
 // a page's memory: when the system heap has no room (its 20 KB for the game kept), the fuzzy table (FuzzyFind: ~5 KB,
 // read again later when there is room) goes first - the battle's command menu lost its tile patches by ~1 KB
 // the last pages' bytes, kept while the system heap has room to spare (moving between the same screens - the overworld,
@@ -996,14 +1265,20 @@ static void *PageAlloc(u32 size)
     {
         Heap_Free(sFzTable);
         sFzTable = NULL;
-        sFzCount = 0;
         p = SafeAlloc(size);
     }
-    // (last: 4 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
+    // (last: 8 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
     // that finds no room is left out, Oak's Touch label lost its box by some 100 bytes)
-    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x4000
+    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x3000
         && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x1000)
         p = Heap_AllocAtEnd(0, size);
+    // (then what is held of the last screen until the new one shows: its sprites, its patches - one frame of it half gone,
+    // not a part of the new page missing for good)
+    if (p == NULL && (sOldPatch != NULL || sOldObj != NULL))
+    {
+        OldFree();
+        return PageAlloc(size);
+    }
 #if RH_TEST && !RH_TIMERS
     if (p == NULL)
         gRhScreenSig.t[8] += 1 + (size << 8);          // VPROBE (test tools: page parts left out, and their bytes)
@@ -1070,8 +1345,12 @@ static s32 PgRead(u32 *file, void *dst, s32 n)
         vu8 *d = dst;                            // (volatile: no library memcpy call - the blob has none)
         const u8 *src = sPgBuf + (sPgPos - sPgBase);
         s32 k;
-        for (k = 0; k < n; k++)
-            d[k] = src[k];
+        if ((((u32)d | (u32)src | (u32)n) & 3) == 0)
+            for (k = 0; k < n; k += 4)
+                *(vu32 *)(d + k) = *(const u32 *)(src + k);
+        else
+            for (k = 0; k < n; k++)
+                d[k] = src[k];
         sPgPos += (u32)n;
         return n;
     }
@@ -1104,20 +1383,19 @@ static void ShowScreen(u32 sig)
     n = 0;
     if (PgRead(file, &n, 4) == 4 && n != 0 && n <= 8192)
     {
-        sPatch = PageAlloc(n * 6);
+        sPatch = PageAlloc(n * PATCH_BYTES);
         if (sPatch != NULL)
         {
-            PgRead(file, sPatch, n * 4);
-            sPatchVal = (u16 *)(sPatch + n);
-            for (i = 0; i < n; i++)              // (nothing patched yet)
-                sPatchVal[i] = (u16)~*(vu16 *)((0x06000000 + (sPatch[i] & 0x7FFFFF)) & ~1u);
+            PgRead(file, sPatch, n * 8);
+            sPatchVal = (u16 *)(sPatch + n) + 2 * n;
             sPatchNew = TRUE;
             sPatchCount = n;
+            PatchKeep();
         }
     }
     // its palette index patches: after the tile patches (what each entry had is kept, to undo them)
-    PgSeek(file, ent[1] + 4 + mid * 8 + 4 + n * 4, 0);
-    pair[1] = ent[1] + 4 + mid * 8 + 4 + n * 4;
+    PgSeek(file, ent[1] + 4 + mid * 8 + 4 + n * 8, 0);
+    pair[1] = ent[1] + 4 + mid * 8 + 4 + n * 8;
     if (PgRead(file, &n, 4) == 4 && n != 0 && n <= 1024)
     {
         sIndexUndo = PageAlloc(n * 12);
@@ -1276,8 +1554,10 @@ static void ShowScreen(u32 sig)
         u32 idx = sIndexUndo[sIndexCount + i] >> 16 & 1023;
         // (a row the game holds black - its faded copy all 0 but entry 1, which may cycle - waits for the fade in:
         // the battle intro's lower screen showed before it)
-        if (FadedRowBlack(idx))
+        if (FadedRowBlack(idx) || ((GetIndex(idx) & 0x7FFF) == 0 && IdxFading(idx)))
             SetIndexKeepFade(idx, IdxWantC(i, GetIndex(idx)), GetIndex(idx));
+        else if (PalWaits(idx))
+            SetIndexWaits(idx, IdxWantC(i, GetIndex(idx)));
         else
             SetIndex(idx, IdxWantC(i, GetIndex(idx)));
     }
@@ -1333,7 +1613,7 @@ static void Scanlines(void)
         vu16 *map = (vu16 *)((eng ? 0x06200000 : 0x06000000 + ((disp >> 27) & 7) * 0x10000) + ((bgc >> 8) & 31) * 0x800);
         u16 now = (u16)(GetBuf(idx, TRUE) & 0x7FFF);  // (what the game shows: its faded buffer)
         u32 row = 64, want = GetIndex(idx) & 0x7FFF;
-        if (sLineTab == NULL && (sLineTab = SafeAlloc(192 * 2)) == NULL)
+        if (sLineTab == NULL && (sLineTab = PageAlloc(192 * 2)) == NULL)   // (the kept pages make room)
             return;
         for (k = 0; k < 32; k++)
             if ((map[k * 32 + col] & 1023) == tile && (map[k * 32 + col] >> 12) == pal)
@@ -1375,17 +1655,25 @@ static void RegW(u32 r)
 static BOOL PalRowFlat(u32 idx)
 {
     vu16 *r = PAL + (idx & ~15u);
-    u32 k, c = r[1];
+    u32 k, c = r[1] & 0x7FFF;
     for (k = 2; k < 16; k++)
-        if (r[k] != c)
+        if ((r[k] & 0x7FFF) != c)                  // (the theme's mark is no colour)
             return FALSE;
     return TRUE;
 }
 
+static volatile BOOL sSwitching;    // (ThemeTask is between two pages: the vertical blank leaves both alone)
+static u32 sBgFrame, sBgPend, sEarlyOk;
+static u32 sBgLoop;                 // (vertical blanks between the game's last two map copies)
+static BOOL sPalEarly;              // (the waiting colours are of a page EarlyTask found: they belong to the next map copies)
+static BOOL sUpkeepLate;    // (the upkeep below is left to ThemeBg, after the game's map copies)
+static void Upkeep(BOOL early);
 static void RegTask_(void *task, void *data)
 {
     u32 i;
     (void)task; (void)data;
+    if (!sPalMode)                              // (not under ThemeTask: it may be reading the list)
+        sPassNo++;
 #if RH_TEST
     gRhScreenSig.calls = gRhScreenSig.callsNow | gRhScreenSig.bytes << 12;
     gRhScreenSig.callsNow = 0;
@@ -1393,6 +1681,15 @@ static void RegTask_(void *task, void *data)
     if (gRhScreenSig.dbg & 2)
         return;
 #endif
+    // (EarlyTask's page in a main loop of two frames, done within the first: its maps come in the next blank, and so do
+    // its colours, registers and sprites - a frame early they were on the last screen)
+    // (or a page still being put in as the blank comes: its colours, registers and sprites were half in for a frame)
+    if ((sSwitching && sPalMode) || (sPalCommit && !sPalMode && sPalEarly && sBgLoop == 2 && sFrame == sBgFrame))
+    {
+        Scanlines();
+        sFrame++;
+        return;
+    }
     if (sPalCommit && !sPalMode)                // (a new screen's colours: all in this vertical blank)
         PalCommit();
 #if RH_TEST && !RH_TIMERS
@@ -1401,6 +1698,32 @@ static void RegTask_(void *task, void *data)
 #endif
     for (i = 0; i < sRegCount; i++)             // (first: early in the vertical blank)
         RegW(sRegs[i]);
+    Scanlines();
+    // a screen whose main loop takes two frames (battles): in the blank its game work - sprites, then maps - comes in,
+    // the upkeep runs after that (ThemeBg), not before: 26 scanlines that pushed the maps into the picture (torn). The
+    // game's work is expected in this blank when it came in the one before the last, not the last
+    // (a new page: the last one's overlay sprites out, its own in - now, with its colours; its tile patches with the
+    // maps, ThemeBg, or now if the maps are there already)
+    if (!sPalMode && sOvLeave)
+        OverlaysHide();
+    if (!sPalMode && sOldObjCount != 0)
+    {
+        OldObjDone();
+        ObjCopies(0xFFFFFFFF, 0, NULL);
+    }
+    if (!sPalMode && sOldCount != 0 && !sOldWait)
+        OldUndo();
+    sUpkeepLate = sFrame - sBgFrame == 1 && !(sPatchNew && !sEarlyOk);
+    if (sUpkeepLate)
+        sFrame++;
+    else
+        Upkeep(TRUE);
+}
+
+static void Upkeep(BOOL early)
+{
+    u32 i;
+    sUpkeepLate = FALSE;
 #if RH_TEST
     if (gRhScreenSig.dbg & 64)
         goto skipRules;
@@ -1409,7 +1732,6 @@ static void RegTask_(void *task, void *data)
         TilePatches(FALSE);                     // (the screen's tile patches, again: the game may redraw)
     if (!sPalMode)                              // (its colours go through PalW: not alongside ThemeTask's)
         RowRules(FALSE);                        // (a selection the game moved: right away)
-    Scanlines();
 #if RH_TEST
 skipRules:
     if (gRhScreenSig.dbg & 128)
@@ -1421,11 +1743,11 @@ skipRules:
 skipCopies:
     if (gRhScreenSig.dbg & 256)
     {
-        sFrame++;
+        sFrame += early;
         return;
     }
 #endif
-    sFrame++;
+    sFrame += early;                            // (after the sprite pass: it compares with the last frame's copies)
     // the screen's palette index patches in palette RAM: a colour the game loads straight into it (an icon's blink,
     // the battle HP boxes) would show until ThemeTask's next run. Not over a fade step (palette RAM = the game's
     // faded buffer: fades go on, also the ones of a single row, e.g. a blinking icon). What the game loaded is what
@@ -1469,10 +1791,9 @@ skipCopies:
 }
 
 static u32 sLastBase;       // the fingerprint before a version's colour went in (FindPage)
-static u32 sHoldTick;               // (ThemeTask's runs)
 static u32 sEarly;                 // (EarlyTask: the game's map buffers fingerprinted before its vertical blank copy)
 static BOOL sNewShown;              // (ThemeTaskRun put a new screen's page in)
-static u32 sEarlyOk;               // (EarlyTask found the maps about to be copied to be the shown page's: ThemeBg patches them)
+                                   // (sEarlyOk: EarlyTask found the maps about to be copied to be the shown page's: ThemeBg patches them)
 static void ThemeTaskRun(void *task, void *data)
 {
     u32 theme = RHCT_UiTheme(), sig, i, shown = 0;
@@ -1525,7 +1846,7 @@ static void ThemeTaskRun(void *task, void *data)
         // reached that entry) keeps the version shown. No page: the learned screen most like it (FuzzyFind)
         u32 v;
         BOOL fz = FALSE;
-        if (sEarly && FindPage(sig) == 0)       // (EarlyTask: a learned screen's exact fingerprint only - the rest
+        if (sEarly && FindPage(sig) == 0 && (sOvLeave = TRUE))       // (EarlyTask: a learned screen's exact fingerprint only - the rest
             return;                             // in ThemeTask, as before: Check Moves came up with the wrong page)
         if ((i = FindPage(sig)) == 0 && sig != 0 && (v = FuzzyFind(sig)) != 0)
         {
@@ -1566,20 +1887,27 @@ static void ThemeTaskRun(void *task, void *data)
         sEarlyOk = 1;
         return;
     }
+    if (sig == sLastSig && sOvHid != 0)                 // (the shown page again: its overlay sprites back)
+    {
+        sObjOvCount = sOvHid;
+        sOvHid = 0;
+    }
     if (sig != sLastSig)               // (the same page found by fingerprint or by FuzzyFind: kept, no undo/redo blip)
     {
         sLastSig = sig;
+        sSwitching = TRUE;
 #if RH_TEST && !RH_TIMERS
         gRhScreenSig.t[14] = *(vu16 *)0x04000006 | (sPalMode) << 15 | sHoldTick << 16;   // VPROBE
 #endif
         if (sPatch != NULL)
         {
-            if (sEarly && sOldPatch == NULL)
+            if (sOldPatch == NULL)
             {
+                sOldWait = sEarly;
                 sOldPatch = sPatch;
                 sOldVal = sPatchVal;
                 sOldCount = sPatchCount;
-                sOldBytes = sPatchCount * 6;
+                sOldBytes += sPatchCount * PATCH_BYTES;
             }
             else
             {
@@ -1605,7 +1933,10 @@ static void ThemeTaskRun(void *task, void *data)
                 // leaving the battle command menu for the bag)
                 if (cur & IDX_MARK)
                     SetIndexKeepFade(idx, sIndexUndo[i] & 0x7FFF, cur);
-                PalW(idx, ram & IDX_MARK ? sIndexUndo[2 * sIndexCount + i] : ram);
+                // (the theme's without its mark: a fade brought it in - it stayed on the next screen, the map's white on
+                // the marker screen's black)
+                PalW(idx, (ram & IDX_MARK) || ((cur & IDX_MARK) && ram == (cur & 0x7FFF))
+                              ? sIndexUndo[2 * sIndexCount + i] : ram);
             }
             sIndexCount = 0;                    // (first: RegTask may run in between)
             Heap_Free(sIndexUndo);
@@ -1624,9 +1955,13 @@ static void ThemeTaskRun(void *task, void *data)
         }
         if (sObjCopies != NULL)
         {
+            u32 n_;
+            BOOL later = sOldObj == NULL && (sObjOvCount | sOvHid) != 0;    // (overlay sprites: until the new page shows)
             for (i = 0; i < sObjCopyCount; i++) // (the copies' places empty again: the next screen's may be there)
                 if (sObjCopies[i].mine && (sObjCopies[i].w[0] >> 12 & 1))
                     continue;                   // (a pixel patch: no place of its own)
+                else if (later && (sObjCopies[i].w[0] >> 14 & 3))
+                    continue;
                 else if (sObjCopies[i].mine && (sObjCopies[i].w[0] >> 15 & 1))
                     *(vu32 *)(((sObjCopies[i].w[0] & 1) ? 0x06600000 : 0x06400000) + (sObjCopies[i].w[0] >> 16) * 4) = 0;
                 else if (sObjCopies[i].w[0] >> 14 & 1)
@@ -1649,8 +1984,17 @@ static void ThemeTaskRun(void *task, void *data)
                     *(vu32 *)0x040000B8 = 0;
                     PalW(sObjCopies[i].w[1] & 1023, GetBuf(sObjCopies[i].w[1] & 1023, TRUE));
                 }
+            n_ = sObjCopyCount;
+            sOvHid = 0;
             sObjCopyCount = 0; sObjActCount = 0; sObjKeyCount = 0; sObjOvCount = 0;   // (first: the OAM hook may run in between)
-            Heap_Free(sObjCopies);
+            if (later)
+            {
+                sOldObj = sObjCopies;
+                sOldObjCount = n_;
+                sOldBytes += n_ * sizeof(struct ObjCopy);
+            }
+            else
+                Heap_Free(sObjCopies);
             sObjCopies = NULL;
         }
         if (sRules != NULL)
@@ -1671,7 +2015,7 @@ static void ThemeTaskRun(void *task, void *data)
 #endif
         // (the maps' cached parts were hashed with the old screen's patches undone: hash them again)
         for (i = 0; i < 8; i++)
-            sMapQuick[i] = 0;
+            sMapQuick[i][0] = sMapQuick[i][1] = sMapQuick[i][2] = sMapQuick[i][3] = 0;
     }
     RH_S1(11);
     // the tile patches: a new screen's in RegTask, in the vertical blank (written here, mid-frame, it showed torn);
@@ -1726,8 +2070,10 @@ static void ThemeTaskRun(void *task, void *data)
     }
 }
 
+static BOOL sEarlyShown;            // (EarlyTask put a new screen's page in: ThemeTask's next run)
 static void ThemeTask_(void *task, void *data)
 {
+    sPassNo++;
     // (every colour the theme writes from here: into palette RAM in the next vertical blank - PalW)
     sPalMode = 1;                               // (RegTask leaves palette RAM alone)
     OldFree();
@@ -1737,9 +2083,19 @@ static void ThemeTask_(void *task, void *data)
         if (sPatchNew && !sEarly)
             TilePatches(FALSE);
     }
-    ThemeTaskRun(task, data);
+    // (EarlyTask has just put a new page in, before this blank's maps: the game's turn first. Looking the whole screen
+    // over again took 170 lines here, and what the game does next - the moves screen: a layer off - came a frame late)
+    if (!sEarly && sEarlyShown)
+        sEarlyShown = FALSE;
+    else
+    {
+        ThemeTaskRun(task, data);
+        sEarlyShown = sEarly && sNewShown;
+        sPalEarly = sEarlyShown;
+    }
     sPalCommit = 1;                             // (RegTask: PalCommit)
     sPalMode = 0;
+    sSwitching = FALSE;
     // a new screen's page that was done only after this vertical blank's RegTask, still in the blank: in now, not a
     // frame later (the battle bag's item list, recognised once it shows: a second frame of the last screen's colours).
     // Not EarlyTask's: that screen's maps come in the next blank
@@ -1750,7 +2106,13 @@ static void ThemeTask_(void *task, void *data)
     if (sNewShown && !sEarly && (*(vu16 *)0x04000006 >= 192 || *(vu16 *)0x04000006 < 8))
     {
         PalCommit();
+        OldUndo();
         TilePatches(FALSE);
+        if (sOldObjCount != 0)
+        {
+            OldObjDone();
+            ObjCopies(0xFFFFFFFF, 0, NULL);
+        }
     }
     sNewShown = FALSE;
 }
@@ -1767,7 +2129,6 @@ static void ThemeTask_(void *task, void *data)
 // come some 100 lines later, in the middle of the picture: torn)
 static BOOL sLateDone;      // (the pass ran in here: ThemeTask, once per main loop too, leaves its one out)
 static u8 *sBgl;            // the game's BgConfig (the last one copied)
-static u32 sBgFrame, sBgPend;
 static void EarlyTask_(void *task, void *data)
 {
     u32 pend, k, n = 0;
@@ -1814,6 +2175,7 @@ static void ThemeBg_(void *bgl, u32 phase)
     if (phase == 0)
     {
         sBgl = (u8 *)bgl;
+        sBgLoop = sFrame - sBgFrame;
         sBgFrame = sFrame;
         sBgPend = *(vu16 *)((u8 *)bgl + 6) & 0xFF;
     }
@@ -1830,12 +2192,73 @@ static void ThemeBg_(void *bgl, u32 phase)
 #endif
         if (sBgPend != 0 && sEarlyOk && !sPalMode)
             TilePatches(FALSE);         // (the maps just copied: the shown screen's tile patches on them, before they show)
+        if (sUpkeepLate)
+            Upkeep(FALSE);
         sEarlyOk = 0;       // (only the maps EarlyTask looked at: another screen's got the last page's patches - Check Moves)
     }
 }
 static void ThemeTask(void *task, void *data);
 static void RegTask(void *task, void *data);
 static void EarlyTask(void *task, void *data);
+// The field menu's lower right button (narc 14 file 70): its white label panel and its round A letter share entries
+// 13-15 - the panel dark, the letter went dark with it while people talk (NEXT: no page of the owner's). The letter
+// gets entries of its own when the tiles are loaded, those the owner's CHECK page gives it: 15 -> 1, 14 -> 3, 13 -> 4
+// (colours: tools/rh/gen_rh_amoled.py)
+static void ButtonLetter(u32 *tiles)
+{
+    // (tiles 204, 208 have the panel from their pixel 4 on)
+    static const u8 list[] = { 202, 203, 206, 207, 204, 208, 244, 245, 246, 248, 249, 250 };
+    u32 i, w, q;
+    for (i = 0; i < sizeof(list); i++)
+        for (w = 0; w < 8; w++)
+        {
+            u32 *d = tiles + list[i] * 8 + w, v = *d, end = (list[i] == 204 || list[i] == 208) ? 4 : 8;
+            for (q = 0; q < end; q++)
+            {
+                u32 e = v >> (q * 4) & 15;
+                if (e >= 13)
+                    v ^= (e ^ (e == 15 ? 1 : e == 14 ? 3 : 4)) << (q * 4);
+            }
+            *d = v;
+        }
+}
+
+// The YES / NO buttons (narc 152 file 1): the letters' insides have the button face's entry 2, dark in this theme; they
+// get entry 7, unused by that art (white: tools/rh/gen_rh_amoled.py). { tile, a bit per pixel of each of its lines }
+static void YesNoLetters(u32 *tiles)
+{
+    static const struct { u8 tile, line[8]; } in[] = {
+        { 7, { 0x00, 0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0x00 } },
+        { 8, { 0x00, 0x00, 0x00, 0x00, 0xC8, 0x48, 0x48, 0x45 } },
+        { 9, { 0x00, 0x00, 0x00, 0x00, 0xC7, 0x20, 0xAF, 0x20 } },
+        { 10, { 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00 } },
+        { 12, { 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0x4C, 0x4C } },
+        { 13, { 0x00, 0x00, 0x00, 0x00, 0x1C, 0x22, 0x22, 0x22 } },
+        { 23, { 0xC5, 0x42, 0x42, 0x42, 0xC2, 0x00, 0x00, 0x00 } },
+        { 24, { 0xC7, 0x00, 0x00, 0x20, 0xC7, 0x00, 0x00, 0x00 } },
+        { 25, { 0x01, 0x02, 0x02, 0x02, 0x01, 0x00, 0x00, 0x00 } },
+        { 27, { 0x54, 0x64, 0x64, 0x44, 0x44, 0x00, 0x00, 0x00 } },
+        { 28, { 0x22, 0x22, 0x22, 0x22, 0x1C, 0x00, 0x00, 0x00 } },
+        { 37, { 0x00, 0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0x00 } },
+        { 38, { 0x00, 0x00, 0x00, 0x00, 0xC8, 0x48, 0x48, 0x45 } },
+        { 39, { 0x00, 0x00, 0x00, 0x00, 0xC7, 0x20, 0xAF, 0x20 } },
+        { 40, { 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00 } },
+        { 42, { 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0x4C, 0x4C } },
+        { 43, { 0x00, 0x00, 0x00, 0x00, 0x1C, 0x22, 0x22, 0x22 } },
+        { 53, { 0xC5, 0x42, 0x42, 0x42, 0xC2, 0x00, 0x00, 0x00 } },
+        { 54, { 0xC7, 0x00, 0x00, 0x20, 0xC7, 0x00, 0x00, 0x00 } },
+        { 55, { 0x01, 0x02, 0x02, 0x02, 0x01, 0x00, 0x00, 0x00 } },
+        { 57, { 0x54, 0x64, 0x64, 0x44, 0x44, 0x00, 0x00, 0x00 } },
+        { 58, { 0x22, 0x22, 0x22, 0x22, 0x1C, 0x00, 0x00, 0x00 } }
+    };
+    u32 i, w, q;
+    for (i = 0; i < sizeof(in) / sizeof(in[0]); i++)
+        for (w = 0; w < 8; w++)
+            for (q = 0; q < 8; q++)
+                if (in[i].line[w] >> q & 1)
+                    tiles[in[i].tile * 8 + w] = (tiles[in[i].tile * 8 + w] & ~(15u << (q * 4))) | 7u << (q * 4);
+}
+
 static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
 {
     if (!sTaskMade)
@@ -1845,6 +2268,40 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
                     && CreateSysTask_(EarlyTask, NULL, 0x7FFFFFFF) != NULL;
     }
     u32 theme, size, start, ctx;
+    if (narcId == 14 && fileId == 70 && data != NULL && fileSize >= 0x30 + 252 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        ButtonLetter((u32 *)(data + 0x30));
+        return;
+    }
+    if (narcId == 165 && fileId == 1 && data != NULL && fileSize >= 0x30 + 27 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        // (the pop-up menus: the frame below the selected line is drawn in the text's white, entry 1: the frame's, 14)
+        u32 i, q, *d = (u32 *)(data + 0x30);
+        for (i = 0; i < 27 * 8; i++)
+            for (q = 0; q < 32; q += 4)
+                if ((d[i] >> q & 15) == 1)
+                    d[i] ^= 15u << q;
+        return;
+    }
+    if (narcId == 19 && fileId == 6 && data != NULL && fileSize >= 0x30 + 96 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        // (Pokemon Storage, upper screen: the panels' frames share entry 1 with the moves' text: 12, which nothing uses)
+        u32 i, q, *d = (u32 *)(data + 0x30);
+        for (i = 0; i < 96 * 8; i++)
+            for (q = 0; q < 32; q += 4)
+                if ((d[i] >> q & 15) == 1)
+                    d[i] ^= 13u << q;
+        return;
+    }
+    if (narcId == 152 && fileId == 1 && data != NULL && fileSize >= 0x30 + 60 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        YesNoLetters((u32 *)(data + 0x30));
+        return;
+    }
     if (data == NULL || data[0] != 'R' || data[1] != 'L' || data[2] != 'C' || data[3] != 'N')
         return;
     theme = RHCT_UiTheme();
@@ -1867,6 +2324,17 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
     }
 #endif
     ThemeRead(narcId, fileId, start, size, data + start, TRUE, ctx);
+    if (narcId == 101 && fileId == 4)
+    {
+        // (the Hall of Fame loads the font before its own colours, and writes with the font's fill colour)
+        u32 r;
+        for (r = 0; r < 1024; r += 16)
+            if ((PAL[r + 1] & 0x7FFF) == 0x7FFF && (PAL[r + 15] & 0x7FFF) == 0)
+            {
+                PAL[r + 2] = 11 | 11 << 5 | 11 << 10;
+                PAL[r + 15] = 0x7FFF;
+            }
+    }
     ThemeCodeColours();
 }
 
@@ -1880,9 +2348,72 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
 // colours, set by index patches).
 // tiles: once per frame (RegTask: the game also copies single sprites, many times a frame); sprites: after every copy
 // of the game's sprites
+// the overlay sprites leave the picture before the page does
+static void OverlaysHide(void)
+{
+    u32 n = sObjOvCount;
+    sOvLeave = FALSE;
+    if (n == 0)
+        return;
+    sObjOvCount = 0;                               // (their tiles go with the page)
+    sOvHid = n;
+    while (n-- > 0)
+    {
+        struct ObjCopy *o = &sObjCopies[sObjOv[n]];
+        if (o->mine >= 2 && o->mine != 0xFFFFFFFF)
+            ((vu16 *)0x07000000)[((o->w[0] & 1 ? 128 : 0) + o->mine - 2) * 4] = 0x200;
+    }
+}
+
+// is an overlay tile word the last screen's, still there until the new one shows
+static BOOL OldObjHas(u32 w0)
+{
+    u32 i;
+    for (i = 0; i < sOldObjCount; i++)
+        if (((sOldObj[i].w[0] ^ w0) & 0xFFFF8001) == 0 && !(sOldObj[i].w[0] >> 12 & 1) && sOldObj[i].mine)
+            return TRUE;
+    return FALSE;
+}
+
+// The last screen's overlay sprites go: their slots hidden, their tile words empty again but those the new screen has too
+static void OldObjDone(void)
+{
+    u32 i, k, n = sOldObjCount;
+    vu16 *oam = (vu16 *)0x07000000;
+    if (n == 0)
+        return;
+    sOldObjCount = 0;
+    for (i = 0; i < n; i++)
+    {
+        u32 w0 = sOldObj[i].w[0], mine = sOldObj[i].mine;
+        if (!mine || mine == 0xFFFFFFFF || (w0 >> 12 & 1))
+            continue;
+        if (w0 >> 15 & 1)
+        {
+            vu32 *vd = (vu32 *)(((w0 & 1) ? 0x06600000 : 0x06400000) + (w0 >> 16) * 4);
+            if (*vd != sOldObj[i].w[1])
+                continue;                              // (the new screen's, or the game's)
+            // (both lists follow the same order: the new one's entry is looked for from where the last was)
+            for (k = 0; k < sObjCopyCount && ((sObjCopies[k].w[0] ^ w0) & 0xFFFF8001) != 0; k++)
+                ;
+            if (k == sObjCopyCount)
+                *vd = 0;
+        }
+        else if ((w0 >> 14 & 1) && mine >= 2)
+        {
+            // (its slot, unless the game took it since)
+            vu16 *e = oam + ((w0 & 1 ? 128 : 0) + mine - 2) * 4;
+            u32 w1 = sOldObj[i].w[1];
+            if (e[2] == (u16)(w1 >> 9 & 1023 | (w0 >> 1 & 3) << 10 | (w1 >> 19 & 15) << 12))
+                e[0] = 0x200;
+        }
+    }
+}
+
+static u32 sCopySum[8];      // (each tile copy as it was written, by its number: ObjCopyTiles)
 static void ObjCopyTiles(void)
 {
-    u32 n, i;
+    u32 n, i, cp = 0;
     for (n = 0; n < sObjCopyCount; n++)
     {
         u32 w0 = sObjCopies[n].w[0], w1 = sObjCopies[n].w[1], eng = w0 & 1;
@@ -1897,7 +2428,7 @@ static void ObjCopyTiles(void)
             // trainer card's leader portraits) drawn by sprites of the theme's own, in the owner's colours. Written
             // where that word is free (zero) or already the theme's; zero again when the screen goes
             vu32 *vd = (vu32 *)((eng ? 0x06600000 : 0x06400000) + (w0 >> 16) * 4);
-            if (!sObjCopies[n].mine && *vd != 0 && *vd != w1)
+            if (!sObjCopies[n].mine && *vd != 0 && *vd != w1 && !OldObjHas(w0))
             {
                 // (the game uses that word: the overlay sprite these words are for - the next bit 14 entry - is
                 // not shown, it would show the game's tiles)
@@ -1929,7 +2460,8 @@ static void ObjCopyTiles(void)
         u32 src = w0 >> 16 & 1023, dst = w1 & 1023, cnt = w1 >> 16 & 255, from = w1 >> 24 & 15, to = w1 >> 28 & 15;
         u32 sh = 5 + (*(vu32 *)(eng ? 0x04001000 : 0x04000000) >> 20 & 3);
         vu32 *vs = (vu32 *)((eng ? 0x06600000 : 0x06400000) + (src << sh)), *vd = (vu32 *)((eng ? 0x06600000 : 0x06400000) + (dst << sh));
-        BOOL ok = TRUE;
+        BOOL ok = TRUE, fill = FALSE;
+        u32 cn = cp < 8 ? cp++ : 7;
         if (!sObjCopies[n].mine)                       // (the copy's place: empty, else the game uses it)
             for (i = 0; i < cnt * 8 && ok; i++)
                 ok = vd[i] == 0;
@@ -1944,7 +2476,15 @@ static void ObjCopyTiles(void)
                 h = h * 31 + vs[i];
             h16 = (h ^ h >> 16) & 0xFFFF;
             if (m0 != 0 && h16 == m0 >> 16)
-                continue;                              // (the copy is up to date)
+            {
+                u32 c = 0;
+                for (i = 0; i < cnt * 8; i += 4)
+                    c += vd[i] + vd[i + 1] + vd[i + 2] + vd[i + 3];
+                if (c == sCopySum[cn] || cn == 7)
+                    continue;                          // (the copy is up to date)
+                fill = TRUE;                           // (the game cleared a part of it - coming into a building, the
+            }                                          // TALK button's corner was gone -: the empty words again)
+            else
             if (m0 != 0 && (h16 & 0x7FFF) != (m0 >> 1 & 0x7FFF))
             {
                 sObjCopies[n].mine = (m0 & 0xFFFF0000) | (h16 & 0x7FFF) << 1 | 1;
@@ -1987,9 +2527,11 @@ static void ObjCopyTiles(void)
                     break;                             // (its second patch is for a later word)
                 p++;
             }
-            if (vd[i] != w)
+            if (vd[i] != w && (!fill || vd[i] == 0))
                 vd[i] = w;
         }
+        for (sCopySum[cn] = 0, i = 0; i < cnt * 8; i++)
+            sCopySum[cn] += vd[i];
     }
 }
 
@@ -2121,7 +2663,13 @@ static void ObjCopies(u32 offset, u32 size, u16 *obuf)
                     continue;
                 if ((w1 >> 16 & 255) == 0)     // (a palette move of one tile: to palette row dst; x: w1 bits 4-13)
                 {
-                    u32 x1 = w1 >> 4 & 1023;
+                    // (w0 bits 26-31, w1 bits 24-31: only while pixel n (10 bits) of the sprite has entry v (4 bits, 0: no
+                    // condition): one Pokemon's icon, its pixel put there by a guarded tile patch - picture 72)
+                    u32 x1 = w1 >> 4 & 1023, cd = w0 >> 26 | w1 >> 24 << 6;
+                    if (cd >> 10 && (*(vu16 *)((eg ? 0x06600000 : 0x06400000)
+                            + (src << (5 + (*(vu32 *)(eg ? 0x04001000 : 0x04000000) >> 20 & 3))) + (cd >> 1 & 510))
+                            >> ((cd & 3) * 4) & 15) != cd >> 10)
+                        continue;
                     if ((e[2] & 1023) == src && (e[2] >> 12) == pal && (x1 == 0 || (e[1] & 511) + 1 == x1)
                         && (!(w0 >> 10 & 1) || (e[1] >> 13 & 1) == vf))
                     {
@@ -2316,12 +2864,42 @@ static void ThemePltt_(u32 at, u32 size, u16 *src)
     // colour (the battle message box's two buttons blinked). Not over a fade under way (the copy isn't the unfaded
     // colour), not while ThemeTask changes the screen
     if (!sPalMode && sIndexUndo != NULL)
+    {
+        // (the game's buffer it copies from, looked up once: per colour, a screen's load - all its colours new - took 47
+        // scanlines here, its maps came after them in the middle of the picture)
+        static const u8 sBufFor[4] = { 0, 2, 1, 3 };
+        u16 *un = NULL;
+        u32 b = 0;
+        for (n = 0; n < PG_MAX_BUFS; n++)
+            if (sBufs[n].id == sBufFor[first >> 8 & 3] && src == (u16 *)sBufs[n].faded + (first & 255)
+                && ((first & 255) + cnt) * 2 <= sBufs[n].size && BufLive(n))
+            {
+                un = (u16 *)sBufs[n].unfaded + (first & 255);
+                b = n;
+                break;
+            }
         for (n = 0; n < sIndexCount; n++)
         {
             u32 idx = sIndexUndo[sIndexCount + n] >> 16 & 1023, want, c;
             if (idx < first || idx >= first + cnt)
                 continue;
             c = src[idx - first];
+            if (c & IDX_MARK)
+                continue;                          // (the theme's already)
+            if (un != NULL)
+            {
+                u32 u = un[idx - first];
+                want = IdxWantC(n, c);
+                // (an entry the game has black, in a row that is fading: black in the faded copy is the fade's - the
+                // battle bag's lines stood at full brightness for two frames before it faded in)
+                if (u != c && !(u == want && c == (sIndexUndo[n] & 0x7FFF) && !(c == 0 && RowFading(b, idx & 255))))
+                    continue;
+                sIndexUndo[n] = idx << 16 | (c & 0x7FFF);
+                sIndexUndo[2 * sIndexCount + n] = c & 0x7FFF;
+                un[idx - first] = (u16)want;       // (the faded copy: src; palette RAM: the copy that follows)
+                src[idx - first] = (u16)want;
+                continue;
+            }
             want = IdxWantC(n, c);
             // (or a load straight into palette RAM, no buffer: the theme's colour is there and the game loads the very
             // colour it replaced again - the field menu's buttons, all white for a frame when one was pressed)
@@ -2333,6 +2911,7 @@ static void ThemePltt_(u32 at, u32 size, u16 *src)
             SetIndexNow(idx, want);
             src[idx - first] = (u16)want;
         }
+    }
     for (n = 0; n < sRuleCount; n++)
     {
         struct RowRule *r = &sRules[n];
@@ -2375,36 +2954,47 @@ static void ThemeBg(void *bgl, u32 phase) { ThemeBg_(bgl, phase); }
 static void ThemeMap(u32 bg, const u16 *src, u32 offset, u32 size)
 {
     u32 io = bg >= 4 ? 0x04001000 : 0x04000000, base, lo = 0, hi = sPatchCount, i, pass;
+    if (bg >= 4 && sObjOvCount != 0 && size >= 0x600)
+    {
+        // (the game empties a layer of the lower screen: the page's overlay sprites go with it, not a frame later when
+        // the next screen is recognised - the battle menu's arcs stayed on the bare background)
+        for (i = 1; i < size / 2 && src[i] == src[0]; i++)
+            ;
+        if (i == size / 2)
+            OverlaysHide();
+    }
     if (hi == 0 || sPatchVal == NULL)
         return;
-    base = (*(vu16 *)(io + 8 + 2 * (bg & 3)) >> 8 & 31) * 0x800 + offset
-         + (bg >= 4 ? 0x200000 : (*(vu32 *)io >> 27 & 7) * 0x10000);
+    base = ((*(vu16 *)(io + 8 + 2 * (bg & 3)) >> 8 & 31) * 0x800 + offset
+         + (bg >= 4 ? 0x200000 : (*(vu32 *)io >> 27 & 7) * 0x10000)) / 2;
     while (lo < hi)
     {
         u32 mid = (lo + hi) / 2;
-        if ((sPatch[mid] & 0x7FFFFF) < base)
+        if (PA(sPatch[mid]) < base)
             lo = mid + 1;
         else
             hi = mid;
     }
     for (pass = 0; pass < 2; pass++)
-        for (i = lo; i < sPatchCount && (sPatch[i] & 0x7FFFFF) < base + size; i++)
+        for (i = lo; i < sPatchCount && PA(sPatch[i]) < base + size / 2; i++)
         {
-            u32 e = sPatch[i], a = e & 0x7FFFFF, sh = (a & 1) * 8 + (e >> 23 & 1) * 4;
-            vu16 *b = (vu16 *)(0x06000000 + (a & ~1u));
+            const u16 *f = (const u16 *)(sPatch + sPatchCount) + i;
+            u32 m = PM(sPatch[i]);
             if (pass == 0)
             {
-                if ((src[(a - base) / 2] >> sh & 15) != (e >> 24 & 15))
+                if (((src[PA(sPatch[i]) - base] ^ f[0]) & m) != 0)
                     return;
             }
             else
             {
-                *b = (u16)((*b & ~(15u << sh)) | (e >> 28 & 15) << sh);
+                vu16 *b = PW(sPatch[i]);
+                *b = (u16)((*b & ~m) | (f[sPatchCount] & m));
                 sPatchVal[i] = *b;
+                sPatch[i] = PatchOwn(sPatch[i], m);
             }
         }
 }
 
 __attribute__((section(".rhtb_header"), used))
 const struct RhThemeBlob gRhThemeBlobHeader = { RHTB_MAGIC, ThemePalette, ThemeRead, ThemeOam, ThemePltt, ThemeBg, ThemeMap,
-                                                    &sObjCopyCount, &sRegCount };
+                                                    &sObjCopyCount, &sRegCount, sSlotOwn, sObjTileMask, sActPal, OverlaysHide, &sRegs };

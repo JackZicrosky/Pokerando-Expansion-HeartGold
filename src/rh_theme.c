@@ -63,12 +63,16 @@ void *RH_ThemeSafeAlloc(u32 size)
 }
 #define SafeAlloc RH_ThemeSafeAlloc
 
+// (GetBuf: 256 - the first entry of each palette no buffer was found for, 0: not known)
+static u16 sNoBuf[4], sNoBufN;
+
 // PaletteData_AllocBuffers (arm9 0x02003120)
 void RH_PaletteData_AllocBuffers(void *plttData, u32 bufferId, u32 size, u32 heapId)
 {
     void *unfaded = Heap_Alloc(heapId, size), *faded = Heap_Alloc(heapId, size);
     u32 i;
     PaletteData_SetBuffers(plttData, bufferId, unfaded, faded, size);
+    sNoBuf[0] = sNoBuf[1] = sNoBuf[2] = sNoBuf[3] = 0;
     for (i = 0; i < PG_MAX_BUFS; i++)
         if (sBufs[i].unfaded == NULL || !BufLive(i))
         {
@@ -99,12 +103,20 @@ u32 GetBuf(u32 idx, BOOL faded)          // (also called by the battle overlay: 
     i = sLast[idx >> 8];
     if (i < PG_MAX_BUFS && BufLive(i) && sBufs[i].id == id && off * 2 < sBufs[i].size)
         return ((u16 *)(faded ? sBufs[i].faded : sBufs[i].unfaded))[off];
+    // (an entry without a buffer went through all of them each time: the field menu's 137 sprite colours took 40 of the
+    // frame's lines, and in some places the game missed its vertical blank - only a new buffer changes that; looked for
+    // again now and then all the same)
+    if (off + sNoBuf[idx >> 8] > 255 && (++sNoBufN & 2047) != 0)
+        return ((vu16 *)0x05000000)[idx];
     for (i = 0; i < PG_MAX_BUFS; i++)
         if (BufLive(i) && sBufs[i].id == id && off * 2 < sBufs[i].size)
         {
+            sNoBuf[idx >> 8] = 0;
             sLast[idx >> 8] = (u8)i;
             return ((u16 *)(faded ? sBufs[i].faded : sBufs[i].unfaded))[off];
         }
+    if (off + sNoBuf[idx >> 8] <= 255)
+        sNoBuf[idx >> 8] = (u16)(256 - off);
     return ((vu16 *)0x05000000)[idx];
 }
 
@@ -202,10 +214,29 @@ static void LoadOam(const u32 *src, u32 offset, u32 size, u32 part)
 {
     const u32 *hp = (const u32 *)0x023C4000;
     BOOL page;
+    if (size == 2 && (offset & 7) == 6)
+    {
+        *(vu16 *)(0x07000000 + offset) = *(const u16 *)src;    // (a rotation value, half of the battle's copies: no
+        return;                                                // sprite's place, tile or colours in it)
+    }
     CopyHw((vu16 *)(0x07000000 + offset), (const u16 *)src, size);
     // (the battle copies its sprites one by one, 760 copies a frame: with nothing to do for them the call alone took ~50
     // scanlines, and the game's map writes after them came in the middle of the picture)
     page = sBlob != NULL && (*sBlob->objCopies | *sBlob->regPatches) != 0;
+    if (page && size == 6 && (offset & 7) == 0)
+    {
+        // (one sprite the theme's entries don't act on: only the register patches - the whole call for each took
+        // 80 scanlines, the game's maps came in the middle of the picture)
+        u32 k = offset >> 3, a2 = ((const u16 *)src)[2], t = a2 & 1023;
+        if (sBlob->slotOwn[k] == 0 && !(sBlob->tileMask[t >> 5] >> (t & 31) & 1) && !(sBlob->actPal[k >> 7] >> (a2 >> 12) & 1))
+        {
+            const u32 *r = *sBlob->regs;
+            u32 n = *sBlob->regPatches;
+            for (; n != 0; n--, r++)
+                *(vu16 *)(0x04000000 + (*r >> 16)) = (u16)*r;
+            page = FALSE;
+        }
+    }
 #if RH_TEST
     {
         u32 *handles = *(u32 **)0x021D1584;
@@ -251,6 +282,34 @@ void RH_LoadOamCopySub(const u32 *src, u32 offset, u32 size)
 void RH_LoadOamMain(const u32 *src, u32 offset, u32 size)
 {
     LoadOam(src, offset, size, 3);
+}
+
+// G2x_SetBlendAlpha_ (arm9 0x020CF15C): the blend control and weights in one write; then the shown page's register patches
+// (the battle menu's panels: the game switched its blending on again in the middle of a picture as a button's labels went,
+// the panels were light until the next vertical blank)
+void RH_SetBlendAlpha(vu32 *reg, u32 plane1, u32 plane2, u32 ev1, u32 ev2)
+{
+    *reg = 0x40 | plane1 | plane2 << 8 | (ev1 | ev2 << 8) << 16;
+    if (sBlob != NULL && *sBlob->regPatches != 0 && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        const u32 *r = *sBlob->regs;
+        u32 n = *sBlob->regPatches;
+        for (; n != 0; n--, r++)
+            *(vu16 *)(0x04000000 + (*r >> 16)) = (u16)*r;
+    }
+}
+
+// GfGfx_EngineBTogglePlanes (arm9 0x02022CC8): the lower screen's layers on / off; a page's overlay sprites go with the
+// layers they lie on (the battle menu's arcs stayed a frame longer than its panels)
+void RH_EngineBTogglePlanes(u32 planes, u32 on)
+{
+    u32 *shown = (u32 *)0x021D21FC;
+    if (on == 1 ? (*shown & planes) != 0 : (*shown & planes) == 0)
+        return;
+    *shown ^= planes;
+    *(vu32 *)0x04001000 = (*(vu32 *)0x04001000 & 0xFFFFE0FF) | *shown << 8;
+    if (on != 1 && (planes & 15) != 0 && sBlob != NULL && *sBlob->objCopies != 0 && RHCT_UiTheme() == RH_THEME_AMOLED)
+        sBlob->layerOff();
 }
 
 // The SDK's palette loaders (GX_LoadBGPltt 0x020CFC6C, GXS_LoadBGPltt 0x020CFCC0, GX_LoadOBJPltt 0x020CFD18,

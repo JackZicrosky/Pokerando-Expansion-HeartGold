@@ -202,6 +202,8 @@ static u8 sPut[MAX_PIECES];          // 1 + the OAM index of each box sprite's o
 // box sprite isn't known - src/rh_theme.c calls it only for those, the battle copies some 750 single sprites a frame)
 static u32 sSyncAt[4];
 static u8 sBoxAt[MAX_PIECES];        // 1 + the OAM index of each piece's box sprite last seen (0: not known)
+#define NO_BOX 255                    // (sBoxAt: looked for, not there)
+static u16 sMoved[MAX_PIECES];       // the box sprite's third word where Insert moved it out of its own entry (0: it is in it)
 
 // each overlay goes in front of its box sprite: a free OAM entry with a lower index (drawn on top). Done after every
 // copy of the game's sprites to the hardware, so harmless again: a box whose overlay is already in is left alone.
@@ -215,8 +217,9 @@ static u32 SlotOf(u32 tile)
 
 static void Insert(u32 shift, const u16 *idx, u32 n)
 {
-    u32 k, j, s;
-    // overlays left from earlier frames (a box that moved or went away): hidden
+    u32 k, j, s, seen = 0;
+    // overlays left from earlier frames (a box that moved or went away): hidden; so is a second one of the same box
+    // sprite (they used up the free entries in front of the boxes)
     for (j = 0; j < 128; j++)
     {
         u32 t = OAM[j * 4 + 2] & 1023;
@@ -226,34 +229,50 @@ static void Insert(u32 shift, const u16 *idx, u32 n)
             if (OAM[idx[k] * 4] == OAM[j * 4] && OAM[idx[k] * 4 + 1] == OAM[j * 4 + 1]
                 && OVL_SLOT(SlotOf(OAM[idx[k] * 4 + 2] & 1023)) == t && j < idx[k])
                 break;
-        if (k == n)
+        s = (OVL_SLOT(0) - t) / (0x800 >> shift);
+        if (k == n || seen & 1 << s)
+        {
             OAM[j * 4] = 0x200;
+            continue;
+        }
+        seen |= 1 << s;
+        if (sPut[s] != j + 1)
+        {
+            sPut[s] = (u8)(j + 1);
+            sBoxAt[s] = 0;
+            sSyncAt[0] = sSyncAt[1] = sSyncAt[2] = sSyncAt[3] = 0xFFFFFFFF;
+        }
     }
     for (k = 0; k < n; k++)
     {
         u32 at = idx[k], a0 = OAM[at * 4], a1 = OAM[at * 4 + 1], a2 = OAM[at * 4 + 2];
         // (its overlay by the box sprite's graphics, not by order: a copy may hold only some of the sprites)
         s = SlotOf(a2 & 1023);
-        if (s == MAX_PIECES || sRow == 0)
+        // (nor for a box parked below the screen, Check Moves and the summary: its overlay's entry there counts as free
+        // like every parked one, so all four took the same one and pushed each other out on each of the game's copies)
+        if (s == MAX_PIECES || sRow == 0 || (a0 & 255) == 192)
             continue;
         for (j = 0; j < at; j++)
             if ((OAM[j * 4 + 2] & 1023) == OVL_SLOT(s) && OAM[j * 4] == a0 && OAM[j * 4 + 1] == a1)
                 break;
         if (j < at)
             continue;
+        sMoved[s] = 0;
         for (j = 0; j < at && !Free(j); j++)
             ;
         if (j == at)
         {
             // no free entry in front of it (busy screens, e.g. Check Moves with four moves): the box sprite moves
             // to a free entry behind and its overlay takes the box's place, still in front of it
-            for (j = at + 1; j < 128 && !Free(j); j++)
+            // (the last one: the game writes its sprites in order, a free entry near the front is written right after)
+            for (j = 127; j > at && !Free(j); j--)
                 ;
-            if (j == 128)
+            if (j == at)
                 continue;
             OAM[j * 4] = (u16)a0;
             OAM[j * 4 + 1] = (u16)a1;
             OAM[j * 4 + 2] = (u16)a2;
+            sMoved[s] = (u16)a2;
             j = at;
         }
         OAM[j * 4] = (u16)a0;
@@ -350,7 +369,7 @@ void RH_HpOam(void)
 // (returns whether an overlay put in was overwritten by the copy: then they go in again, RH_HpOam)
 u32 RH_HpSync(u32 offset, u32 size)
 {
-    u32 s, i, shift = 5 + (*(vu32 *)0x04000000 >> 20 & 3), lost = 0, a = offset / 8, b = (offset + size + 7) / 8;
+    u32 s, i, n, shift = 5 + (*(vu32 *)0x04000000 >> 20 & 3), lost = 0, a = offset / 8, b = (offset + size + 7) / 8;
     for (s = 0; s < MAX_PIECES; s++)
     {
         u32 j = sPut[s] - 1u, bx = sBoxAt[s] - 1u;
@@ -360,19 +379,49 @@ u32 RH_HpSync(u32 offset, u32 size)
             continue;
         if (j < 128 && (OAM[j * 4 + 2] & 1023) != OVL_SLOT(s))
         {
+            // (the game wrote the box sprite's own entry: the one Insert had moved it to is no longer it)
+            if (sMoved[s] != 0 && bx < 128 && bx != j && OAM[bx * 4 + 2] == sMoved[s])
+                OAM[bx * 4] = 0x200;
+            sMoved[s] = 0;
             lost = 1;
             sPut[s] = 0;
         }
         if (j >= 128 || (OAM[j * 4 + 2] & 1023) != OVL_SLOT(s))
             continue;
-        for (i = 0; i < 128; i++)        // (the box sprite: 64x64; the game also has smaller sprites on its tiles)
+        // (a box sprite looked for before and not there: it can only be among the entries just written - a look at all
+        // of them on each of the 125 single copies made Check Moves with four moves run at 12 frames a second)
+        i = sBoxAt[s] == NO_BOX ? a : 0;
+        n = sBoxAt[s] == NO_BOX && b < 128 ? b : 128;
+        for (; i < n; i++)               // (the box sprite: 64x64; the game also has smaller sprites on its tiles)
             if (i != j && (OAM[i * 4 + 2] & 1023) == sPiece[s].tile && (OAM[i * 4] & 0x300) != 0x200
                 && OAM[i * 4] >> 14 == 0 && OAM[i * 4 + 1] >> 14 == 3)
                 break;
+        if (i >= n)
+            i = 128;
+        if (i == 128 && sMoved[s] != 0)
+        {
+            // the entry Insert moved the box sprite to was used by the game: another free one (the box is still shown, its
+            // own entry - the overlay's now - hasn't been written)
+            for (i = 127; i > j && !Free(i); i--)
+                ;
+            if (i == j)
+                i = 128;
+            else
+            {
+                OAM[i * 4] = OAM[j * 4];
+                OAM[i * 4 + 1] = OAM[j * 4 + 1];
+                OAM[i * 4 + 2] = sMoved[s];
+            }
+        }
         if (i == 128)
         {
             OAM[j * 4] = 0x200;
-            sBoxAt[s] = 0;
+            sBoxAt[s] = NO_BOX;
+        }
+        else if ((OAM[i * 4] & 255) == 192)
+        {
+            OAM[j * 4] = 0x200;             // (parked: Insert)
+            sPut[s] = 0;
         }
         else
         {
@@ -428,6 +477,11 @@ void RH_MoveTable(void)
     }
 }
 
+static u16 sRow12Orig[5], sRow12Set[5];     // (RH_BattleMoves: row 12 as it was, and as set for the first button)
+static u32 sRow12Seen, sRow12On;
+static u16 sRow12Last[5];
+static u8 sRow12Held[5];
+
 u32 RH_BattleMoves(void)
 {
     // (entry 8: the border as the game draws it, the type's colour in any state of the screen; 1, 2, 5, 6: the
@@ -436,7 +490,7 @@ u32 RH_BattleMoves(void)
     u16 *t = OV6_MOVE_ROWS;
     vu16 *oam = (vu16 *)0x07000400, *map;
     u32 i, k, sh = 5 + (*(vu32 *)0x04001000 >> 20 & 3);
-    u32 cmMap = 0;
+    u32 cmMap = 0, w5;
     if (t[0] != 0x75CD || t[2] != 0x6AD7 || t[9] != 0x7319)      // (overlay 6 not loaded)
         return 0;
     if (t[1] == 0x7FFF)
@@ -476,6 +530,37 @@ u32 RH_BattleMoves(void)
                 *e = (u16)((*e & 0x0FFF) | sRow[b] << 12);
         }
         cmMap = (u32)map;
+    }
+    // row 12 is the first button's here and the big SHIFT panel's on the screen before: its colours back once that
+    // screen's map is there (the panel had a blue border after a Water move's Check Moves). The colours to put back
+    // are those seen before Check Moves came up, not a page's patches (marked, bit 15)
+    if (cmMap != 0)
+    {
+        for (w5 = 0; w5 < 5; w5++)
+            sRow12Set[w5] = (u16)GetIndex(512 + 12 * 16 + sTo[w5]);
+        sRow12On = 31;
+    }
+    else if ((map[6 * 32] & 1023) != 0x168)
+    {
+        for (w5 = 0; w5 < 5; w5++)
+        {
+            u32 c = GetIndex(512 + 12 * 16 + sTo[w5]);
+            if (c >> 15 & 1)
+                continue;              // (a page's patch on it: looked at again once that is gone)
+            if (!(sRow12On >> w5 & 1))
+            {
+                // (only once it stood for 8 runs: Check Moves' own colours are in a frame before its map)
+                if (c != sRow12Last[w5])
+                    sRow12Last[w5] = (u16)c, sRow12Held[w5] = 0;
+                else if (sRow12Held[w5] < 8)
+                    sRow12Held[w5]++;
+                else
+                    sRow12Orig[w5] = (u16)c, sRow12Seen |= 1u << w5;
+            }
+            else if (c == sRow12Set[w5] && (sRow12Seen >> w5 & 1))
+                SetIndex(512 + 12 * 16 + sTo[w5], sRow12Orig[w5]);
+            sRow12On &= ~(1u << w5);
+        }
     }
     return cmMap;
 }

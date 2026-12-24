@@ -18,7 +18,7 @@ LRN = json.load(open(SP + '/learned.json'))
 _m = {}
 def PAL(n, f):
     try:
-        if n not in _m: _m[n] = narc.members(narc.ROOT + 'a/%d/%d/%d' % (n // 100, n // 10 % 10, n % 10))
+        if n not in _m: _m[n] = narc.members(narc.narc_path(n))
         return narc.colors(_m[n][f]) or []
     except Exception:
         return []
