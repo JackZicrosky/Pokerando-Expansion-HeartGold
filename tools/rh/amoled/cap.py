@@ -111,6 +111,16 @@ for k in sys.argv[3:]:
             h.emu.memory.write_byte(a + 213, {'id': 3, 'am': 2}.get(mode, 0))
         if mode == 'am' and os.environ.get('NOPAGES'):          # (the captures learn.py reads: no screen pages)
             PENDING_NOPAGES[0] = True                            # (once the theme's code is loaded: next token)
+    elif k == 'themeoff':                         # as the Options menu sets it
+        for a in play.find_all_rh_settings(h.emu.memory): h.emu.memory.write_byte(a + 213, 0)
+    elif k == 'iconon':                           # battle: until the message box's blinking icon has just been lit (entry 188 no more the box's, 187); the owner's pictures of presses have it lit
+        rp_ = lambda i_: h.emu.memory.unsigned.read_short(0x05000000 + 2 * i_) & 0x7FFF
+        was_ = True
+        for i_ in range(140):
+            on_ = rp_(188) != rp_(187)
+            if on_ and not was_: break
+            was_ = on_; h.run(1)
+        else: print('WARN icon never lit')
     elif k == 'idreset':
         a = log_addr()
         if a is not None:
@@ -399,20 +409,27 @@ for k in sys.argv[3:]:
     elif k.startswith('ssave:'):                 # ssave:NAME / sload:NAME  emulator savestate (scratchpad/NAME.dst)
         h.emu.savestate.save_file(SP + '/' + k[6:] + '.dst')
     elif k.startswith('sload:'):
-        h.emu.savestate.load_file(SP + '/' + k[6:] + '.dst'); h.run(1)
+        n = SP + '/' + k[6:]                      # (AMOLED has its own battle states, made with the theme on: its code does not fit in a running battle)
+        h.emu.savestate.load_file(n + ('_am' if mode != 'def' and os.path.exists(n + '_am.dst') else '') + '.dst'); h.run(1)
     elif k.startswith('goto:'):
         x, z = k[5:].split(','); play.goto(h, m, int(x), int(z))
     elif k == 'nowild':
         play.NO_WILD = True
-    elif k == 'battle':                          # Route 30 grass: walk until a wild battle starts
+    elif k == 'battle' or k.startswith('battle:'):                          # Route 30 grass: walk until a wild battle starts
+        if mode != 'def':
+            for a in play.find_all_rh_settings(h.emu.memory): h.emu.memory.write_byte(a + 213, {'id': 3, 'am': 2}[mode])
         play.goto(h, m, 554, 331)
+        subregs = lambda: bytes(h.emu.memory.read(0x04001008, 0x0400100F, 1, False))[:8] + bytes([h.emu.memory.unsigned.read_byte(0x04001001), h.emu.memory.unsigned.read_byte(0x0400106C)])
+        field = subregs()
         def in_battle():
+            if mode != 'def': return subregs() != field            # (the colours below are Default's)
             img = h.emu.screenshot().convert('RGB')
             r, g, b = img.getpixel((8, 300)); r2, g2, b2 = img.getpixel((232, 220))
             return not (g > 150 and r < 100) and not (r2 > 150 and g2 > 150 and b2 > 150)
-        for i in range(0 if in_battle() else 120):
+        fixed = int(k[7:]) if ':' in k else 0       # (battle:N: exactly N steps, as Default's run counted)
+        for i in range(fixed or (0 if in_battle() else 120)):
             h.hold('U' if i % 2 == 0 else 'D', 16); h.run(4)
-            if in_battle(): break
+            if not fixed and in_battle(): break
         print('battle steps', i + 1 if not in_battle() or True else 0)
     elif k.startswith('steps:'):                  # steps:N  Route 30 grass: N steps up/down (the walk 'battle' made)
         play.goto(h, m, 554, 331)

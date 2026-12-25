@@ -12,7 +12,7 @@ for k,p in J.items():
             if l in p: p[l]=sorted([e for e in p[l] if e[0] not in BUG]+[[i,c] for i,c in BUG.items()])
 FAM=[k for k in J if k[:2] in ('66','67','68') and 'battle' in k and k[0]!='x']
 cap={}
-for p in glob.glob('caps/id_*.vram2'):
+for p in glob.glob('caps_src/id_*.vram2'):
     try: s=json.load(open(p[:-6]+'.json'))['sig']
     except Exception: continue
     for k in FAM:
@@ -24,7 +24,7 @@ def nobg1(b,m=None):
     b=bytearray(b); d=struct.unpack_from('<I',b,0x70)[0]&~0x200; struct.pack_into('<I',b,0x70,d)
     if m: b[base(b,0):base(b,0)+0x600]=m
     return bytes(b)
-saf=open('caps/id_izy1.vram2','rb').read(); pal=open('caps/id_izq1.vram2','rb').read()
+saf=open('caps_src/id_izy1.vram2','rb').read(); pal=open('caps_src/id_izq1.vram2','rb').read()
 f66=cap['66_battle_command_menu.png']; g=lambda b,bg:b[base(b,bg):base(b,bg)+0x600]
 print('safari as computed',sigpy.sig(nobg1(f66),'vram2',False),'real',sigpy.sig(saf,'vram2',False)); print('missing',[k for k in FAM if k not in cap])
 def mk(k,tag,b):

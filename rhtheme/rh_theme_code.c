@@ -680,6 +680,8 @@ static void TilePatches(BOOL undo)
             return;
     }
     sPatchNew = FALSE;
+    u32 tEnd = 0;                                // (undo: this tile's last patch + 1)
+    BOOL tDrawn = FALSE;                         // (and whether the game has drawn another tile there)
     for (i = 0; i < n; i++)
     {
         vu16 *b = PW(k[i]);                      // (VRAM takes no byte writes)
@@ -692,6 +694,18 @@ static void TilePatches(BOOL undo)
         own = v[i] == was ? PO(k[i]) : 0;
         if (undo)
         {
+            // (most of the tile's patched words are not as the theme left them: the next screen's tile, whose others are only
+            // equal by chance - the first dash of the Pokedex search's TYPE)
+            if (i >= tEnd)
+            {
+                s32 same = 0;
+                for (tEnd = i; tEnd < n && PA(k[tEnd]) >> 4 == a >> 4; tEnd++)
+                    if (PO(k[tEnd]) != 0)
+                        same += *PW(k[tEnd]) == v[tEnd] ? 1 : -1;
+                tDrawn = same < 0;
+            }
+            if (tDrawn)
+                continue;
             // only the pixels the theme changed, in words still as it left them: the game may already have drawn the
             // next screen there, with pixels that happen to equal a patched one (that broke the next screen's maps,
             // and the field menu's icons after the bag: undone where they had never been patched)
@@ -915,7 +929,7 @@ static BOOL RowFading(u32 b, u32 off)
 {
     static u32 sKey, sWas;
     const u16 *un = (const u16 *)sBufs[b].unfaded, *fd = (const u16 *)sBufs[b].faded;
-    u32 key = (sFrame << 12 | sHoldTick << 28) ^ (b << 5 | off >> 4 | 0x800), k, n = 0, d = 0;
+    u32 key = (sFrame << 12 | sHoldTick << 28) ^ (b << 5 | off >> 4 | 0x800), k, n = 0, d = 0, e = 0;
     if (key == sKey)
         return sWas;
     for (k = off & ~15u; k < (off | 15) + 1; k++)
@@ -923,6 +937,7 @@ static BOOL RowFading(u32 b, u32 off)
         {
             n++;
             d += (un[k] & 0x7FFF) != (fd[k] & 0x7FFF);
+            e += (((fd[k] & 0x7FFF) + 1) & 0x7FFF) < 2;
         }
     if (n == 0)
         for (k = 0; k < sBufs[b].size / 2; k++)
@@ -930,9 +945,12 @@ static BOOL RowFading(u32 b, u32 off)
             {
                 n++;
                 d += (un[k] & 0x7FFF) != (fd[k] & 0x7FFF);
+                e += (((fd[k] & 0x7FFF) + 1) & 0x7FFF) < 2;
             }
     sKey = key;
-    sWas = d * 2 > n;
+    // (one of the game's fades runs on this palette - its palette data's bits, from bit 2 one per palette - or the row stands black or
+    // white for one to come. A row that only stays dimmed is not fading: the battle's message box behind the bag, the party)
+    sWas = d * 2 > n && (e * 2 > n || (*(const u16 *)(sBufs[b].pd + 0x118) >> (2 + sBufs[b].id) & 1));
     return sWas;
 }
 
@@ -1383,9 +1401,9 @@ static void *PageAlloc(u32 size)
         PgCacheDrop();
         p = SafeAlloc(size);
     }
-    // (last: 10 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
+    // (last: 8 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
     // that finds no room is left out, Oak's Touch label lost its box by some 100 bytes)
-    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x2800
+    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x2000
         && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x1000)
         p = Heap_AllocAtEnd(0, size);
     if (p == NULL && sFzTable != NULL)
