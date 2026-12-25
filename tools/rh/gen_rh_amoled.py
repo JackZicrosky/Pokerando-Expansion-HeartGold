@@ -74,9 +74,9 @@ RULES.update({(15, 8, e_): b_ | round(b_ * 15 / 31) << 5 | round(b_ * 19 / 31) <
               for e_, b_ in enumerate((19, 18, 17, 16, 14, 13, 12, 10, 9, 7, 6, 5, 3, 1, 0), 1)})
 # rows that copy another row of their file (owner, 2026-11-04: "every item should be coloured like the HM Kit regardless
 # of pocket"): the bag's item slots (narc 15 file 41, one row per pocket, rows 0-7 and 8-15) all take the Key Items row's
-# colours (7 / 15, the pocket the owner drew with items), except each pocket's own: entries 3 and 5 (3: the colour the
+# colours (7 / 15, the pocket the owner drew with items), except each pocket's own: entries 3, 5 and 7 (3: the colour the
 # theme tells the pockets apart by, tools/rh/amoled/learn.py FAMILIES) and 14
-ROWCOPY = {(15, 41): ({r: 7 for r in range(7)} | {r: 15 for r in range(8, 15)}, {3, 5, 14})}
+ROWCOPY = {(15, 41): ({r: 7 for r in range(7)} | {r: 15 for r in range(8, 15)}, {3, 5, 7, 14})}
 # screens the owner's pictures don't show, the same way as those they do: whites and creams dark, text white with a grey
 # shadow, icons and accents as they are
 def _rgb(*c):
@@ -98,6 +98,13 @@ _rules(266, 1, {1: 24, 8: 10})              # Voltorb Flip: the coin counters' d
 _rules(266, 0, {2: (1, 6, 4), 3: (2, 7, 5), 5: 9})
 # choosing the first Pokemon: its two message boxes have text colours and a frame of their own
 _rules(238, 8, {3: (9, 21, 31), 4: (6, 18, 28), 5: (4, 14, 25), 14: (17, 28, 30), 15: 31})     # the number pad's keys: their blue, white numbers
+# the bag's item box (picture 52, a Key Item: purple): its frame in the pocket's own colour, for every pocket
+for r_, c_ in enumerate([(27, 16, 21), (29, 16, 10), (28, 20, 7), (18, 24, 6), (6, 23, 11), (3, 21, 26), (9, 16, 30), (20, 11, 29)]):
+    _rules(15, 41, {r_ * 16 + 14: c_, (r_ + 8) * 16 + 14: c_})
+# (and the lines around it: the pocket's darker shade in entry 7, unused - its page links entry 6 to it, sellpage.py)
+for r_, c_ in enumerate([(23, 10, 15), (27, 12, 5), (23, 14, 1), (14, 18, 3), (3, 16, 6), (4, 16, 18), (4, 11, 25), (15, 7, 24)]):
+    _rules(15, 41, {r_ * 16 + 7: c_, (r_ + 8) * 16 + 7: c_})
+_rules(15, 8, {57: (13, 17, 22), 59: 31})  # the bag's TM label: its blue and white
 _rules(144, 62, {17: 31, 18: 11})           # the Town Map's place name
 _rules(244, 5, {1: (13, 14, 16)})           # Performance: the Pokemon's name is black on this strip (one row with the message box)
 _rules(82, 8, {1: 31, 2: 11, 15: 0})
@@ -654,27 +661,40 @@ def pages(loaded):
             for tbl in (per_sig, vpatch, ipatch, regs, rules, objc):
                 if sc['sig'] in tbl:
                     tbl[d_] = tbl[sc['sig']]
-    # a family member's own fingerprint (tools/rh/amoled/learn.py FAMILIES): the owner's exact state, its whole page
-    exacts = collections.Counter(sc.get('exact') for sc in screens.values())
-    for name, sc in screens.items():
-        ex = sc.get('exact')
-        # (a fingerprint states of two pictures share - the bag's TMs and Mail with no items: the version decides)
-        if ex is not None and ex != sc['sig'] and exacts[ex] == 1 and ex not in {s_.get('base') for s_ in screens.values()}:
-            per_sig[ex] = dict(per_sig.get(sc['sig'], {}))
-            vpatch[ex] = list(vpatch.get(sc['sig'], []))
-            ipatch[ex] = dict(ipatch.get(sc['sig'], {}))
-            regs[ex] = dict(regs.get(sc['sig'], {}))
-            if sc['sig'] in rules:
-                rules[ex] = rules[sc['sig']]
-            if sc['sig'] in objc:
-                objc[ex] = objc[sc['sig']]
+    # a family's other states (any other number of items; FuzzyFind): each version's page with the whole page counter in the font row
+    # the pictures with items use for the parts of "1/ 1" they show (map row 11 -> 2: white with a dark shadow; "1/ 12" was
+    # partly bold) - a page of its own, under a shared fingerprint of its own
+    PRIME, INV = 16777619, pow(16777619, -1, 1 << 32)
+    fam = [sc for sc in screens.values() if 'exact' in sc]
+    OTHER = 0x5A5A5A5A
+    counter = {0xF800 + 2 * (32 * r + c) + 1 + 0x200000 | 1 << 23 | 11 << 24 | 2 << 28 for r in (21, 22) for c in range(10, 18)}
+    font = {i: c for sc in fam for i, c in ipatch[sc['sig']].items() if 544 <= i < 560}
+    for sc in fam:
+        o_ = ((sc['base'] ^ OTHER ^ (sc['sig'] * INV & 0xFFFFFFFF) ^ sc['base']) * PRIME) & 0xFFFFFFFF
+        assert o_ not in ipatch
+        for tbl in (per_sig, vpatch, ipatch, regs, rules, objc):
+            if sc['sig'] in tbl:
+                tbl[o_] = tbl[sc['sig']]
+        vpatch[o_] = sorted(set(vpatch[o_]) | counter)
+        ipatch[o_] = {**ipatch[o_], **font}
+        sc['other'] = o_
     # screens in versions (tools/rh/amoled/learn.py): the shared fingerprint points at the palette entry that tells
     # them apart (bit 31), each version's page is under its own fingerprint
     marks = {sc['base']: 0x80000000 | sc['vkey'] for sc in screens.values() if 'vkey' in sc}
+    marks.update({f_: 0x80000000 | sc['vkey'] for sc in fam for f_ in (sc['exact'], sc['base'] ^ OTHER)})
     sigs = sorted(set(per_sig) | set(vpatch) | set(ipatch) | set(regs) | set(rules) | set(objc) | set(marks))
     # other states of a screen that show its very page (learn.py 'states': a button's pressed frames): their fingerprints
     # point at the same bytes, and the theme then keeps the page as it is (rhtheme/ ThemeTaskRun)
     states = {a: sc['sig'] for sc in screens.values() for a in sc.get('states', [])}
+    # a family member's own fingerprint (tools/rh/amoled/learn.py FAMILIES): the entry decides there too - any pocket with as
+    # many items has the same maps (a Potion alone in Medicine came up as the Balls picture) - so all the versions under it
+    for ex in {sc['exact'] for sc in fam} | {sc['base'] ^ OTHER for sc in fam}:
+        for sc in fam:
+            v_ = ((ex ^ (sc['sig'] * INV & 0xFFFFFFFF) ^ sc['base']) * PRIME) & 0xFFFFFFFF
+            if v_ not in (sc['sig'], sc['other']):
+                states[v_] = sc['sig'] if ex == sc['exact'] else sc['other']
+        states[((ex ^ 0x8000) * PRIME) & 0xFFFFFFFF] = ((fam[0]['base'] ^ 0x8000) * PRIME) & 0xFFFFFFFF
+    states.pop(((fam[0]['base'] ^ 0x8000) * PRIME) & 0xFFFFFFFF, None)
     assert not set(states) & set(sigs)
     sigs = sorted(sigs + list(states))
     data = bytearray()
@@ -734,9 +754,9 @@ def pages(loaded):
     fz = set()
     for name, sc in screens.items():
         if 'fuzzy' in sc:
-            fz.add((sc.get('base', sc['sig']),) + tuple(sc['fuzzy']))
+            fz.add((sc['base'] ^ OTHER if 'exact' in sc else sc.get('base', sc['sig']),) + tuple(sc['fuzzy']))
             for q in sc.get('fuzzy_more', []):          # (the same page while the game is still switching to it)
-                fz.add((sc.get('base', sc['sig']),) + tuple(q))
+                fz.add((sc['base'] ^ OTHER if 'exact' in sc else sc.get('base', sc['sig']),) + tuple(q))
     fuzzy = b''.join(struct.pack('<II48H', *v) for v in sorted(fz))
     out = bytearray(b'RHPG' + struct.pack('<III', len(sigs), len(rows), base_off + len(data)))
     for sg, off in zip(sigs, offs):
