@@ -1,5 +1,5 @@
 # bagpages.py : the bag's selected-item frame and the strip behind the pocket tabs, straight from the owner's pictures 44-51 (every pixel
-# of the frame, strip.py proves them without masks) -> bagpages.json, which presspages.py puts into screens.json.
+# of the frame, nomask.py proves them) -> bagpages.json, which presspages.py puts into screens.json.
 # The frame's ten sprites share tiles (56-63 ends, 64-65 sides, 66-73 middle); the owner's edges differ left / right and top / bottom, so
 # all but one use of each tile gets its own copy (rhtheme/ ObjCopies): 480 bottom ends, 488 bottom middle, 496 top right end, 504 top
 # middle at x 32 (the empty pockets: their inner line starts at x 51) or the right sides (504-505).

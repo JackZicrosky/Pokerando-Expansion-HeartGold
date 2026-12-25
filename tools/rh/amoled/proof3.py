@@ -118,7 +118,7 @@ def mask3d(cap):
                     m.putpixel((x, y), 0)
     m = m.filter(ImageFilter.MinFilter(3))
     # (never the lower screen: no picture has 3D there. The rule above took the bag's strip and frames for its 3D model's
-    # and hid 1530 wrong pixels of the pockets until 2026-12-25: strict.py is the same proof without any mask)
+    # and hid 1530 wrong pixels of the pockets until 2026-12-25: nomask.py is the same proof without any mask)
     m.paste(255, (0, 192, 256, 384))
     return m
 def score_cap(name, cap, od, oa, changed, kept, slip):
