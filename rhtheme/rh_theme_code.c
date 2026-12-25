@@ -3176,6 +3176,9 @@ static void ThemeMap(u32 bg, const u16 *src, u32 offset, u32 size)
         if (i == size / 2)
             OverlaysHide();
     }
+    // (the Mart puts its last message box up in the middle of a picture)
+    if (bg == 4 && sPgShown != 0 && sLastCfg == 0x54F4A043 && !sPalMode)
+        MartFill();
     if (hi == 0 || sPatchVal == NULL)
         return;
     base = ((*(vu16 *)(io + 8 + 2 * (bg & 3)) >> 8 & 31) * 0x800 + offset
