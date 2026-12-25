@@ -819,14 +819,19 @@ def pages(loaded):
             fz.add((sc['base'] ^ OTHER if 'exact' in sc else sc.get('base', sc['sig']),) + tuple(sc['fuzzy']))
             for q in sc.get('fuzzy_more', []):          # (the same page while the game is still switching to it)
                 fz.add((sc['base'] ^ OTHER if 'exact' in sc else sc.get('base', sc['sig']),) + tuple(q))
-    fuzzy = b''.join(struct.pack('<II48H', *v) for v in sorted(fz))
+    # (by layer setup, a directory in front: the setup, its first entry and how many - the game keeps one setup's in memory)
+    fz = sorted(fz, key=lambda v: (v[1], v))
+    setups = sorted({v[1] for v in fz})
+    assert len(setups) <= 40, 'rhtheme/rh_theme_code.c FZ_CFGS'
+    fuzzy = b''.join(struct.pack('<IHH', g, [v[1] for v in fz].index(g), sum(v[1] == g for v in fz)) for g in setups)
+    fuzzy += b''.join(struct.pack('<II48H', *v) for v in fz)
     out = bytearray(b'RHPG' + struct.pack('<III', len(sigs), len(rows), base_off + len(data)))
     for sg, off in zip(sigs, offs):
         out += struct.pack('<II', sg, off)
     for r, _ in sorted(rows.items(), key=lambda kv: kv[1]):
         out += struct.pack('<16H', *r)
     out += data
-    out += struct.pack('<I', len(fz)) + fuzzy
+    out += struct.pack('<I', len(setups)) + fuzzy
     open(PAGES_OUT, 'wb').write(out)
     print('%s: %d screens, %d rows, %d tile patches, %d palette index patches, %d one-colour rows not searched'
           % (PAGES_OUT, len(sigs), len(rows), sum(len(set(v)) for v in vpatch.values()),

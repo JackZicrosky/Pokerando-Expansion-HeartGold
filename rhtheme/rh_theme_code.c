@@ -1100,10 +1100,12 @@ static u32 *PgFile(void)
 #define FZ_CACHE 16                // results kept: a screen's animated maps give fingerprints that come back
 static u32 sFzSig[FZ_CACHE], sFzRes[FZ_CACHE], sFzNext;
 static u8 *sFzTable;
-static u32 sFzCount;
+#define GF_ExpHeap_FndGetTotalFreeSize ((u32 (*)(u32))(0x0201ABEC | 1))
 #define FZ_CFGS 40
-static u32 sFzCfg[FZ_CFGS], sFzCfgs, sFzNew;   // the learned screens' layer setups, each once (sFzCfgs 0: not known yet)
-static BOOL sFzFull;                           // (more than FZ_CFGS of them: not used)
+struct FzDir { u32 cfg; u16 at, n; };           // (a layer setup of learned screens: its entries in the file)
+static struct FzDir sFzDir[FZ_CFGS];
+static u32 sFzCfgs;                             // (0: not read yet)
+static u32 sFzTabCfg, sFzTabN;                  // (the setup whose entries sFzTable has)
 static u32 sFzTot;              // (the regions the best one was compared in)
 static BOOL sFzGood;             // (the last FuzzyFind: 5 of 6 regions the same)
 static u32 FuzzyScore(const u8 *e, u32 *best, u32 *bm, u32 *tie)
@@ -1156,6 +1158,26 @@ static BOOL SamePressed(void)
 
 static u32 sFzGoods;            // (sFzGood of the results kept, a bit each; the upper half: all regions the same)
 static BOOL sFzAll;
+// the last FuzzyFind's page is far ahead of all others: a quarter of the regions more than any (the same screen with other
+// texts, moves or Pokemon - its texts in the game's other text buffer had 20 of 26 regions, the next page 10)
+static BOOL FuzzyAhead(u32 best, u32 m)
+{
+    u32 k, i;
+    for (k = 0; k < sFzTabN; k++)
+    {
+        const u8 *e = sFzTable + k * FZ_SIZE;
+        const u16 *q = (const u16 *)(e + 8);
+        u32 o = 0;
+        if (*(const u32 *)e == best)
+            continue;
+        for (i = 0; i < 48; i++)
+            o += !((q[i] == FZ_EMPTY || q[i] == 0) && (sCurReg[i] == FZ_EMPTY || sCurReg[i] == 0))
+                 && ((q[i] ^ sCurReg[i]) & 0x0FFF) == 0;
+        if ((o * 4) + sFzTot > m * 4)
+            return FALSE;
+    }
+    return TRUE;
+}
 static BOOL sPressed;            // (the lower screen is the shown one with a button pressed)
 static u32 FuzzyFind(u32 sig)
 {
@@ -1168,85 +1190,75 @@ static u32 FuzzyFind(u32 sig)
             return sFzRes[k];
         }
     sFzGood = sFzAll = FALSE;
-    if (sFzTable == NULL)
+    if (sFuzzyAt == 0)
+        return 0;
+    if (sFzTable == NULL || sFzTabCfg != sCurCfg)
     {
-        // (the table in memory when the system heap has room: read from the card for every fingerprint, a battle's
-        // animated maps made it lag. A page that needs the room takes it (PageAlloc); then - tried again only on every
-        // 64th fingerprint - screens without an exact page stayed without one for a long time: the girl's bag after a
-        // while of menus. Now: nothing for a layer setup no learned screen has (sFzCfg, kept); the memory is asked for
-        // before the card; and no room: once the screen holds still, the list a few entries at a time from the card)
+        // (only the entries of the layer setup on screen, kept in memory: all of them are 11 KB, a battle never had the room,
+        // and read from the card for every fingerprint they came too late for a screen's first frame. No room even so: once
+        // the screen holds still, a few at a time from the card)
         static u32 sRetry, sWait;
-        u32 buf[FZ_SIZE / 4 * 4], at, c;
-        if (sFuzzyAt == 0)
-            return 0;
+        u32 buf[FZ_SIZE / 4 * 4], at, c, size, room;
         if (sFzCfgs != 0)
         {
-            for (k = 0; k < sFzCfgs && sFzCfg[k] != sCurCfg; k++)
+            for (k = 0; k < sFzCfgs && sFzDir[k].cfg != sCurCfg; k++)
                 ;
             if (k == sFzCfgs)
+                return 0;                       // (nothing for a layer setup no learned screen has)
+            // (put off the first time, a pressed battle button lost the menu's page for as long as the game was loading;
+            // not on a battle's Pokemon and bag screens: nothing moves there)
+            size = sFzDir[k].n * FZ_SIZE;
+            room = GF_ExpHeap_FndGetTotalFreeSize(0) + (sFzTable != NULL ? sFzTabN * FZ_SIZE : 0);
+            if (room < size + 0x2C00 && sRetry != 0 && sFrame - sRetry < 20 && sig != sWait && !sPressed
+                && !(sHpReady && *(vu16 *)0x0400100C == 0x010A))
+            {
+                sWait = sig;
                 return 0;
-        }
-        // (from the card right away, unless the last time was under a third of a second ago - a battle's animated maps
-        // bring a new fingerprint every few frames: then once the screen holds still. Put off the first time, a pressed
-        // battle button lost the menu's page for as long as the game was loading)
-        // (not on a battle's Pokemon and bag screens: nothing moves there, and SUMMARY <-> CHECK MOVES within that time came
-        // up a loop late)
-        if (sRetry != 0 && sFrame - sRetry < 20 && sig != sWait && !sPressed
-            && !(sHpReady && *(vu16 *)0x0400100C == 0x010A))
-        {
-            sWait = sig;
-            return 0;
+            }
         }
         sWait = sig;
         sRetry = sFrame | 1;
-        if (sFzCount != 0)
-            sFzTable = SafeAlloc(sFzCount * FZ_SIZE);
-        if ((file = PgFile()) == NULL)
-        {
-            if (sFzTable != NULL)
-                Heap_Free(sFzTable);
-            sFzTable = NULL;
-            return 0;
-        }
-        FS_SeekFile(file, sFuzzyAt, 0);
-        if (FS_ReadFile(file, &n, 4) != 4 || n == 0 || n > 512)
-            n = 0;
-        if (n != 0 && sFzTable == NULL && sFzCount == 0)
-            sFzTable = SafeAlloc(n * FZ_SIZE);
-        sFzCount = n;
         if (sFzTable != NULL)
-            FS_ReadFile(file, sFzTable, n * FZ_SIZE);
-        for (at = 0; at < n && (sFzTable == NULL || sFzCfgs == 0); at += c)
+            Heap_Free(sFzTable);
+        sFzTable = NULL;
+        if ((file = PgFile()) == NULL)
+            return 0;
+        FS_SeekFile(file, sFuzzyAt, 0);
+        if (FS_ReadFile(file, &n, 4) != 4 || n == 0 || n > FZ_CFGS)
+            return 0;
+        if (sFzCfgs == 0)
         {
-            const u8 *e = (const u8 *)buf;
-            c = n - at < 4 ? n - at : 4;
-            if (sFzTable != NULL)
-                e = sFzTable + at * FZ_SIZE;
-            else
-                FS_ReadFile(file, buf, c * FZ_SIZE);
-            for (k = 0; k < c; k++)
-            {
-                u32 g = *(const u32 *)(e + k * FZ_SIZE + 4), q;
-                if (sFzTable == NULL)
-                    FuzzyScore(e + k * FZ_SIZE, &best, &bm, &tie);
-                for (q = 0; q < sFzNew && sFzCfg[q] != g; q++)
-                    ;
-                if (q == sFzNew && sFzNew < FZ_CFGS)
-                    sFzCfg[sFzNew++] = g;
-                else if (q == sFzNew)
-                    sFzFull = TRUE;
-            }
+            FS_ReadFile(file, sFzDir, n * sizeof(struct FzDir));
+            sFzCfgs = n;
         }
-        if (!sFzFull)
-            sFzCfgs = sFzNew;
+        for (k = 0; k < sFzCfgs && sFzDir[k].cfg != sCurCfg; k++)
+            ;
+        if (k == sFzCfgs)
+            return 0;
+        n = sFzDir[k].n;
+        FS_SeekFile(file, sFuzzyAt + 4 + sFzCfgs * sizeof(struct FzDir) + sFzDir[k].at * FZ_SIZE, 0);
+        if (GF_ExpHeap_FndGetTotalFreeSize(0) >= n * FZ_SIZE + 0x2C00
+            && (sFzTable = Heap_AllocAtEnd(0, n * FZ_SIZE)) != NULL)
+        {
+            FS_ReadFile(file, sFzTable, n * FZ_SIZE);
+            sFzTabCfg = sCurCfg;
+            sFzTabN = n;
+        }
+        for (at = 0; at < n && sFzTable == NULL; at += c)
+        {
+            c = n - at < 4 ? n - at : 4;
+            FS_ReadFile(file, buf, c * FZ_SIZE);
+            for (k = 0; k < c; k++)
+                FuzzyScore((const u8 *)buf + k * FZ_SIZE, &best, &bm, &tie);
+        }
     }
     if (sFzTable != NULL)
-        for (k = 0; k < sFzCount; k++)
+        for (k = 0; k < sFzTabN; k++)
             FuzzyScore(sFzTable + k * FZ_SIZE, &best, &bm, &tie);
     k = sFzNext++ % FZ_CACHE;
     sFzSig[k] = sig;
     sFzRes[k] = tie ? 0 : best;
-    sFzGood = sFzRes[k] != 0 && (bm >> 8) * 6 >= sFzTot * 5;
+    sFzGood = sFzRes[k] != 0 && ((bm >> 8) * 6 >= sFzTot * 5 || (sFzTable != NULL && FuzzyAhead(best, bm >> 8)));
     sFzAll = sFzGood && bm >> 8 == sFzTot;
     sFzGoods = (sFzGoods & ~(0x10001u << k)) | (u32)sFzGood << k | (u32)sFzAll << (k + 16);
     return sFzRes[k];
@@ -1326,7 +1338,6 @@ static void PgCacheDrop(void)
             sPgCache[k] = NULL;
         }
 }
-#define GF_ExpHeap_FndGetTotalFreeSize ((u32 (*)(u32))(0x0201ABEC | 1))
 static void *PageAlloc(u32 size)
 {
     // (memory given back before the game runs on - the page's buffer, the last screen's held patches - counts as free)
@@ -1338,17 +1349,17 @@ static void *PageAlloc(u32 size)
         PgCacheDrop();
         p = SafeAlloc(size);
     }
+    // (last: 10 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
+    // that finds no room is left out, Oak's Touch label lost its box by some 100 bytes)
+    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x2800
+        && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x1000)
+        p = Heap_AllocAtEnd(0, size);
     if (p == NULL && sFzTable != NULL)
     {
         Heap_Free(sFzTable);
         sFzTable = NULL;
-        p = SafeAlloc(size);
+        return PageAlloc(size);
     }
-    // (last: 8 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
-    // that finds no room is left out, Oak's Touch label lost its box by some 100 bytes)
-    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x3000
-        && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x1000)
-        p = Heap_AllocAtEnd(0, size);
     // (then what is held of the last screen until the new one shows: its sprites, its patches - one frame of it half gone,
     // not a part of the new page missing for good)
     if (p == NULL && (sOldPatch != NULL || sOldObj != NULL))

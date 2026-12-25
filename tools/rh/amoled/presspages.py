@@ -30,6 +30,8 @@ c,r=sigpy.fuzzy(v,'vram2'); p.update({'sig':g,'fuzzy':[c]+r,'states':[],'fuzzy_m
 # (with one or two moves the same page; with four, the last card is one: a page without the picture's colours for its empty place)
 for n in ('id_cid18','id_cid28'):
     v=open('caps/%s.vram2'%n,'rb').read(); c,r=sigpy.fuzzy(v,'vram2'); p['fuzzy_more'].append([c]+r); p['states'].append(sigpy.sig(v,'vram2',False))
+for n in ('id_pl2','id_pl3','id_pl4','id_pl5','id_pl6'):      # (the battle's Pokemon list with 2 - 6: the picture has one)
+    v=open('caps/%s.vram2'%n,'rb').read(); c,r=sigpy.fuzzy(v,'vram2'); J['64_battle_party.png'].setdefault('fuzzy_more',[]).append([c]+r)
 for n in ('id_cid14','id_cid24'):      # (the menu itself with one or two moves: else it is more like the pressed one)
     v=open('caps/%s.vram2'%n,'rb').read(); c,r=sigpy.fuzzy(v,'vram2'); J['61_battle_moves.png'].setdefault('fuzzy_more',[]).append([c]+r); J['61_battle_moves.png'].setdefault('states',[]).append(sigpy.sig(v,'vram2',False))
 v=open('caps/id_cid48.vram2','rb').read(); q=copy.deepcopy(p); g=sigpy.sig(v,'vram2',False); assert g not in allsig,allsig.get(g)
