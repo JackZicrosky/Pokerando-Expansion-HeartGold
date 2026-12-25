@@ -1,64 +1,29 @@
-# test only: every pixel where the AMOLED game differs from the owner's picture, by cause
-#   frame    : the Default capture differs from the Default screenshot there (animation / different frame) - not counted
-#   bug      : the pixel shows a palette entry, the owner gave that entry one colour on this screen, game shows another
-#   shared   : the owner gave different colours to pixels of the same palette entry on this screen
-#   other    : not a plain palette entry (blending / dimming, colours set by code, unhooked)
-# writes strict/NAME.png: owner picture with bug=red, shared=magenta, other=cyan
-import json, os, sys, collections
+# strict.py [PICTURE..] : the proof without any mask or exception: per owner picture, the recording's AMOLED frame and Default frame with
+# the fewest wrong pixels, each screen apart. wrong = recoloured pixels not the owner's colour + kept pixels not what Default shows
+import sys, os, json, re, numpy as np
 from PIL import Image
-SP = os.environ.get('RH_AMOLED_WORK', os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, SP)
-import narc
-D = os.environ.get('RH_UI_DEFAULT', '/mnt/d/AI shit/Claude/Pokemon Romhack Stuff/HeartGold/UI screenshots') + '/'
-A = os.environ.get('RH_UI_AMOLED', '/mnt/d/AI shit/Claude/Pokemon Romhack Stuff/HeartGold/UI screenshots - AMOLED') + '/'
-C = SP + '/caps/'
-os.makedirs(SP + '/strict', exist_ok=True)
-M = json.load(open(SP + '/matches.json'))
-LRN = json.load(open(SP + '/learned.json'))
-_m = {}
-def PAL(n, f):
-    try:
-        if n not in _m: _m[n] = narc.members(narc.narc_path(n))
-        return narc.colors(_m[n][f]) or []
-    except Exception:
-        return []
-def o1(v): return v >> 3 if v % 8 == 0 else min(31, round(v * 31 / 255))
-def c5(p): return (p[0] >> 3) | (p[1] >> 3) << 5 | (p[2] >> 3) << 10
-tot = collections.Counter()
-for name in sorted(M):
-    if open(D + name, 'rb').read() == open(A + name, 'rb').read():
-        continue                                   # an unedited copy of the Default picture
-    cap = M[name]
-    if not os.path.exists(C + 'am_' + cap + '.png'): continue
-    o = Image.open(A + name).convert('RGB'); d = Image.open(D + name).convert('RGB')
-    dc = Image.open(C + 'def_' + cap + '.png').convert('RGB'); g = Image.open(C + 'am_' + cap + '.png').convert('RGB')
-    ic = Image.open(C + 'id_' + cap + '.png').convert('RGB'); log = json.load(open(C + 'id_' + cap + '.json'))
-    px = {}; per = collections.defaultdict(collections.Counter)
-    for y in range(384):
-        for x in range(256):
-            op = o.getpixel((x, y)); oc = o1(op[0]) | o1(op[1]) << 5 | o1(op[2]) << 10
-            e = None
-            if d.getpixel((x, y)) == dc.getpixel((x, y)):
-                c = c5(ic.getpixel((x, y))); s = c >> 8
-                if s < min(64, log['count']) and log['narc'][s] < 320:
-                    n, f = log['narc'][s], log['file'][s]; j = (f >> 12) * 256 + (c & 255); p = PAL(n, f & 0xFFF)
-                    if j < len(p) and p[j] == c5(d.getpixel((x, y))):
-                        e = (n, f & 0xFFF, j, log['ctx'][s])
-                        per[e][oc] += 1
-            px[(x, y)] = (oc, e, d.getpixel((x, y)) == dc.getpixel((x, y)))
-    cnt = collections.Counter(); im = o.copy()
-    for (x, y), (oc, e, same) in px.items():
-        if oc == c5(g.getpixel((x, y))): continue
-        if not same: cnt['frame'] += 1; continue
-        if e is None:
-            k = 'unthemed' if tuple(v >> 3 for v in d.getpixel((x, y))) == tuple(o1(v) for v in o.getpixel((x, y))) else 'other'
-        elif len(per[e]) > 1 and per[e].most_common(1)[0][0] != oc: k = 'shared'
-        else:
-            v = LRN.get('%d,%d,%d@%d' % e, {})
-            k = 'bug' if v and int(max(v.items(), key=lambda kv: kv[1])[0]) == oc else 'sameload'
-        cnt[k] += 1
-        im.putpixel((x, y), {'bug': (255, 0, 0), 'shared': (255, 0, 255), 'other': (0, 255, 255), 'sameload': (255, 255, 0), 'unthemed': (0, 128, 0)}[k])
-    im.save(SP + '/strict/' + name)
-    tot.update(cnt)
-    print('%-38s bug %5d  sameload %5d  shared %5d  other %5d  (frame %5d, unthemed area %5d)' % (name, cnt['bug'], cnt['sameload'], cnt['shared'], cnt['other'], cnt['frame'], cnt['unthemed']))
-print('TOTAL', dict(tot))
+B='D:/AI shit/Claude/Pokemon Romhack Stuff/HeartGold/'; M=json.load(open('matches.json'))
+def P(n,s,d): p='synth/%s/%s'%(s,n); return p if os.path.exists(p) else B+d+n
+def qo(p): a=np.asarray(Image.open(p).convert('RGB')).astype(int); r=np.where(a%8==0,a>>3,np.minimum(31,np.rint(a*31/255).astype(int))); return r[...,0]|r[...,1]<<5|r[...,2]<<10
+def q(p): a=np.asarray(Image.open(p).convert('RGB')).astype(int)>>3; return a[...,0]|a[...,1]<<5|a[...,2]<<10
+def rec(m,c):
+    d='rec/%s_px_%s/'%(m,c)
+    if not os.path.exists(d+'index.json'): return []
+    return [q(d+f) for f in sorted(set(json.load(open(d+'index.json'))['frames']))]
+def near(c):
+    m=re.match(r'(.*?)(\d+)$',c); o=[c]
+    if m: o+=['%s%0*d'%(m.group(1),len(m.group(2)),int(m.group(2))+k) for k in(-1,1) if int(m.group(2))+k>=0]
+    return o
+for n in sys.argv[1:] or sorted(M):
+    od,oa=qo(P(n,'Default','UI screenshots/')),qo(P(n,'AMOLED','UI screenshots - AMOLED/')); ch=od!=oa; best={}
+    for c in near(M[n]):
+        A,D=rec('am',c),rec('def',c)
+        for k,sl in(('up',slice(0,192)),('low',slice(192,384))):
+            uA=list({a[sl].tobytes():a[sl] for a in A}.values()); uD=list({d[sl].tobytes():d[sl] for d in D}.values()); C=ch[sl]
+            for a in uA:
+                w1=C&(a!=oa[sl])
+                for d in uD:
+                    sit=C&(d!=od[sl]); w=(w1|(~C&(a!=d))); s=int(sit.sum())+int(w.sum())
+                    if k not in best or s<best[k][0]:
+                        y,x=np.nonzero(w); best[k]=(s,int(sit.sum()),int(w.sum()),(int(x.min()),int(y.min()),int(x.max())+1,int(y.max())+1) if len(x) else '')
+    if any(best.get(k,(1,))[0] for k in('up','low')): print('%-38s %-13s up %s  low %s'%(n,M[n],best.get('up',('none',))[1:],best.get('low',('none',))[1:]),flush=True)

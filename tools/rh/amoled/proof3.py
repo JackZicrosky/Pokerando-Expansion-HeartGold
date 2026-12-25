@@ -116,7 +116,11 @@ def mask3d(cap):
                 c = ip[x, y]; c = (c[0] >> 3) | (c[1] >> 3) << 5 | (c[2] >> 3) << 10; sl = c >> 8
                 if sl < min(64, log['count']) and log['narc'][sl] == 15 and (log['file'][sl] & 0xFFF == 41 or (log['file'][sl] & 0xFFF == 8 and 8 <= c & 255 <= 16)):
                     m.putpixel((x, y), 0)
-    return m.filter(ImageFilter.MinFilter(3))
+    m = m.filter(ImageFilter.MinFilter(3))
+    # (never the lower screen: no picture has 3D there. The rule above took the bag's strip and frames for its 3D model's
+    # and hid 1530 wrong pixels of the pockets until 2026-12-25: strict.py is the same proof without any mask)
+    m.paste(255, (0, 192, 256, 384))
+    return m
 def score_cap(name, cap, od, oa, changed, kept, slip):
     dl, al = load(cap, 'def'), load(cap, 'am')
     if dl is None or al is None:

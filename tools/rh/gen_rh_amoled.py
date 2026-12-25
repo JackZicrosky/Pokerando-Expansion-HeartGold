@@ -740,7 +740,9 @@ def pages(loaded):
     # partly bold) - a page of its own, under a shared fingerprint of its own
     PRIME, INV = 16777619, pow(16777619, -1, 1 << 32)
     fam = [sc for sc in screens.values() if 'exact' in sc]
-    OTHER = 0x5A5A5A5A
+    OTHER, EMPTY = 0x5A5A5A5A, 0x3C3C3C3C
+    empty_ = [sc for sc in fam if 'frame' in sc]
+    empties = {sc['exact'] for sc in empty_}
     counter = {0xF800 + 2 * (32 * r + c) + 1 + 0x200000 | 1 << 23 | 11 << 24 | 2 << 28 for r in (21, 22) for c in range(10, 18)}
     font = {i: c for sc in fam for i, c in ipatch[sc['sig']].items() if 544 <= i < 560}
     for sc in fam:
@@ -755,7 +757,24 @@ def pages(loaded):
                 tbl[o_] = tbl[sc['sig']]
         vpatch[o_] = sorted(set(vpatch[o_]) | counter)
         ipatch[o_] = {**ipatch[o_], **font}
+        if 'frame' in sc:                      # (the pictures of empty pockets: with items the frame of the pictures with items)
+            in_ = lambda v: 0x600700 <= v & 0x7FFFFF < 0x600940
+            vpatch[o_] = sorted({v for v in vpatch[o_] if not in_(v)} | {v for v in vpatch[screens[sc['frame']]['sig']] if in_(v)})
+            objc[o_] = screens[sc['frame']]['objcopy']
         sc['other'] = o_
+        # (an empty pocket: the game draws it in two ways in turn - its texts' tiles move - the pictures have both. The pictures
+        # with items: their page with the empty ones' frame)
+        sc['empty'] = sc['sig']
+        if 'frame' not in sc and empty_:
+            m_ = sc['empty'] = ((sc['base'] ^ EMPTY ^ (sc['sig'] * INV & 0xFFFFFFFF) ^ sc['base']) * PRIME) & 0xFFFFFFFF
+            assert m_ not in ipatch
+            for tbl in (per_sig, regs, rules):
+                if sc['sig'] in tbl:
+                    tbl[m_] = tbl[sc['sig']]
+            in_ = lambda v: 0x600700 <= v & 0x7FFFFF < 0x600940
+            vpatch[m_] = sorted({v for v in vpatch[o_] if not in_(v)} | {v for v in vpatch[empty_[0]['sig']] if in_(v)})
+            ipatch[m_] = dict(ipatch[o_])
+            objc[m_] = empty_[0]['objcopy']
     # screens in versions (tools/rh/amoled/learn.py): the shared fingerprint points at the palette entry that tells
     # them apart (bit 31), each version's page is under its own fingerprint
     marks = {sc['base']: 0x80000000 | sc['vkey'] for sc in screens.values() if 'vkey' in sc}
@@ -769,8 +788,8 @@ def pages(loaded):
     for ex in {sc['exact'] for sc in fam} | {sc['base'] ^ OTHER for sc in fam}:
         for sc in fam:
             v_ = ((ex ^ (sc['sig'] * INV & 0xFFFFFFFF) ^ sc['base']) * PRIME) & 0xFFFFFFFF
-            if v_ not in (sc['sig'], sc['other']):
-                states[v_] = sc['sig'] if ex == sc['exact'] else sc['other']
+            if v_ not in (sc['sig'], sc['other'], sc['empty']):
+                states[v_] = sc['empty'] if ex in empties else sc['sig'] if ex == sc['exact'] else sc['other']
         states[((ex ^ 0x8000) * PRIME) & 0xFFFFFFFF] = ((fam[0]['base'] ^ 0x8000) * PRIME) & 0xFFFFFFFF
     states.pop(((fam[0]['base'] ^ 0x8000) * PRIME) & 0xFFFFFFFF, None)
     assert not set(states) & set(sigs)

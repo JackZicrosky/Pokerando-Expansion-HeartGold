@@ -170,4 +170,14 @@ q['ipatch']+=[[517,0x2203]]+[[915+i,c] for i,c in enumerate((0x3b23,0x2ea3,0x220
 # Check Moves with four moves: its own entry (alias: the page without its colours) gave the buttons red outlines when it was the first
 # screen opened from the party; without it the page is found as every other state of the screen is (FuzzyFind), colours and all
 J['72_battle_check_moves.png'].pop('alias',None)
+# the bag's pockets: the selected item's frame and the strip behind the tabs as in the owner's pictures (bagpages.py)
+for n,b in json.load(open('bagpages.json')).items():
+    q=J[n]; q['vpatch']=[e for e in q['vpatch'] if not 0x6600700<=e[0]<0x6600940]+b['vpatch']; q['objcopy']=b['objcopy']; setp(n,dict(b['ipatch']))
+    if [0x62001e0,0,10,2] not in q['vpatch']: q['vpatch'].append([0x62001e0,0,10,2])      # (the item panels' first corner pixel, 51)
+    if any(e[0]==0x6200640 or 0x6200640<=e[0]<0x6200660 for e in b['vpatch']): q['frame']='51_bag_key_items.png'
+# the save prompt: the line over its hint bar grey as in the owner's 34 (the bar's file comes with 26's dark one)
+setp('34_save_prompt.png',{225:0x2d6b})
+# its message box: every cell's text as the owner's, not only the cells picture 34 has letters in ("a saved file." came out bold)
+q=J['34_save_prompt.png']; h={(e[0],e[1]) for e in q['vpatch']}
+q['vpatch']+=[[a,1,4,2] for r in range(19,23) for c in range(2,29) for a in [0x6207000+2*(32*r+c)+1] if (a,1) not in h]
 if len(sys.argv)>1: json.dump(J,open('screens.json','w'))

@@ -3003,7 +3003,11 @@ static void ObjCopies(u32 offset, u32 size, u16 *obuf)
                         MIRROR(k, e);
                     }
                 }
-                else if ((e[2] & 1023) == src && (e[2] >> 12) == pal && (e[1] >> 13 & 1) == vf)
+                // (w1 bit 10: only sprites mirrored as bit 11 says; bits 12-15: only those at that 32-pixel column of their half
+                // of the screen, + 1 - the bag's selected-item frame: the owner's edges differ left and right)
+                else if ((e[2] & 1023) == src && (e[2] >> 12) == pal && (e[1] >> 13 & 1) == vf
+                         && (!(w1 >> 10 & 1) || (e[1] >> 12 & 1) == (w1 >> 11 & 1))
+                         && (!(w1 >> 12 & 15) || (e[1] >> 5 & 3) + 1 == (w1 >> 12 & 15)))
                 {
                     e[2] = (u16)((e[2] & ~1023u) | dst);
                     MIRROR(k, e);
