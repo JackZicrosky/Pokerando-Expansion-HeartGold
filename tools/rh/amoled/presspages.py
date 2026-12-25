@@ -39,6 +39,16 @@ for n in '23456':
 J['39_party.png']['regs']=[[0x50,0]]
 # (a move used from the menu, Surf: its blue name light on the dark button - entries 9, 10; the picture's pixels sent to 9 as a spare
 # black go to entry 2, the same black)
+# the Mart between its screens: the list with the next one's texts stays the list; the A and B letters stay a frame longer than
+# their page; the money bar shows under the last message box while the list is loaded
+J['54_mart_buy_list.png'].setdefault('states',[]).append(0x791AE2F8)
+q,p,o=J['56_mart_confirm.png'],J['55_mart_quantity.png'],J['57_mart_thanks.png']
+ob=lambda x:any(0x6600000+t*32<=x[0]<0x6600000+(t+4)*32 for t in (240,268))
+q['vpatch']=sorted(q['vpatch']+[x for x in p['vpatch'] if ob(x)]); q['ipatch']=sorted(q['ipatch']+[x for x in p['ipatch'] if x[0] in (867,871)])
+o['vpatch']=sorted(o['vpatch']+[x for x in q['vpatch'] if x[2:]==[12,10] and x[0]<0x6400000]); d=dict(map(tuple,o['ipatch'])); d[522],d[524]=0x4A0E,0x1CE7
+o['ipatch']=sorted(map(list,d.items()))        # (its x as on picture 56: entry 10, the bar's 12 stays dark)
+l=J['54_mart_buy_list.png']; l['vpatch']=sorted(l['vpatch']+[x for x in p['vpatch'] if ob(x)]); l['ipatch']=sorted(l['ipatch']+[x for x in p['ipatch'] if x[0] in (867,871)])
+J['55_mart_quantity.png']['ipatch']+=[[883,0x5AD6],[887,0x7FFF]]   # (its A and B letters while pressed: sprite row 7)
 p=J['40_party_menu.png']; d=dict(map(tuple,p['ipatch'])); assert d[34]==0==d[41] and 42 not in d
 p['ipatch']=[e for e in p['ipatch'] if e[0]!=41]+[[41,12|18<<5|31<<10],[42,3|5<<5|10<<10]]
 p['vpatch']=[[a_,k_,f_,2 if (f_,t_)==(4,9) else t_] for a_,k_,f_,t_ in p['vpatch']]

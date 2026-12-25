@@ -1160,6 +1160,8 @@ static BOOL SamePressed(void)
 
 static u32 sFzGoods;            // (sFzGood of the results kept, a bit each; the upper half: all regions the same)
 static BOOL sFzAll;
+static BOOL sFzClose;            // (5 of 6 regions, whatever the other pages)
+static u32 sFzCloses, sLastCfg, sKeepAt;
 // the last FuzzyFind's page is far ahead of all others: a quarter of the regions more than any (the same screen with other
 // texts, moves or Pokemon - its texts in the game's other text buffer had 20 of 26 regions, the next page 10)
 static BOOL FuzzyAhead(u32 best, u32 m)
@@ -1189,9 +1191,10 @@ static u32 FuzzyFind(u32 sig)
         {
             sFzGood = sFzGoods >> k & 1;
             sFzAll = sFzGoods >> (k + 16) & 1;
+            sFzClose = sFzCloses >> k & 1;
             return sFzRes[k];
         }
-    sFzGood = sFzAll = FALSE;
+    sFzGood = sFzAll = sFzClose = FALSE;
     if (sFuzzyAt == 0)
         return 0;
     if (sFzTable == NULL || sFzTabCfg != sCurCfg)
@@ -1262,6 +1265,8 @@ static u32 FuzzyFind(u32 sig)
     sFzRes[k] = tie ? 0 : best;
     sFzGood = sFzRes[k] != 0 && ((bm >> 8) * 6 >= sFzTot * 5 || (sFzTable != NULL && FuzzyAhead(best, bm >> 8)));
     sFzAll = sFzGood && bm >> 8 == sFzTot;
+    sFzClose = sFzRes[k] != 0 && (bm >> 8) * 6 >= sFzTot * 5;
+    sFzCloses = (sFzCloses & ~(1u << k)) | (u32)sFzClose << k;
     sFzGoods = (sFzGoods & ~(0x10001u << k)) | (u32)sFzGood << k | (u32)sFzAll << (k + 16);
     return sFzRes[k];
 }
@@ -1957,11 +1962,20 @@ static void ThemeTaskRun(void *task, void *data)
         BOOL fz = FALSE;
         // (a pressed state with a page of its own - CANCEL's, whatever the moves - is more like that one)
         sPressed = sig != 0 && FindPage(sig) == 0 && SamePressed();
+        // (the Mart between two of its screens, half of each: the page shown stays)
+        if (sCurCfg == 0x54F4A043 && sPgShown != 0 && sLastCfg == sCurCfg && sig != 0 && FindPage(sig) == 0
+            && (FuzzyFind(sig) == 0 || !sFzClose))
+        {
+            if (sFrame - sKeepAt < 8)              // (a few frames only)
+                sig = sLastSig;
+        }
+        else
+            sKeepAt = sFrame;
         if (sPressed && ((v = FuzzyFind(sig)) == 0 || !sFzAll || v == sLastSig))
             sig = sLastSig;
         else if (sEarly && sMenuComes != 0x300 && FindPage(sig) == 0
                  && !(((((const u32 *)0x023C4000)[0] == 0x54504852 && ((const u32 *)0x023C4000)[1] == 0x31545854)
-                       || sCurCfg == 0x70F5C34A)    // (and the party: a menu with moves, Surf)
+                       || sCurCfg == 0x70F5C34A || sCurCfg == 0x54F4A043)    // (and the party: a menu with moves, Surf; the Mart)
                       && FuzzyFind(sig) != 0 && sFzGood)    // (a battle's screen with other texts: the summary's labels were white for two frames)
                  && (sOvLeave = TRUE))       // (EarlyTask: a learned screen's exact fingerprint only - the rest
             return;                             // in ThemeTask, as before: Check Moves came up with the wrong page)
@@ -2012,6 +2026,7 @@ static void ThemeTaskRun(void *task, void *data)
     if (sig != sLastSig)               // (the same page found by fingerprint or by FuzzyFind: kept, no undo/redo blip)
     {
         sLastSig = sig;
+        sLastCfg = sCurCfg;
         sSwitching = TRUE;
         sShownCfg = sCurCfg;
         for (i = 0; i < 48; i++)
@@ -2299,6 +2314,35 @@ static void EarlyTask_(void *task, void *data)
     }
 }
 
+// The Mart writes its buttons' labels (CANCEL, 1/ 1) in the entry its message boxes are filled with, 15 of two rows: white,
+// and black from the very frame a message box comes (the boxes were white until the next page was there, the labels black)
+static void MartFill(void)
+{
+    u32 r, k, box = ((const u16 *)0x06200000 + (*(vu16 *)0x04001008 >> 8 & 31) * 0x400)[32 + 20] >> 12;
+    if (*(vu16 *)0x04001008 != 0x0D00)
+        return;
+    {
+        // (its labels - rows 21, 22 - until the next page, which has them in a row of their own, is there: the other
+        // font row, 11, white; back before that page's patches look for them)
+        vu16 *cell = (vu16 *)0x06206800 + 21 * 32;
+        BOOL next = box != 12;
+        for (k = 0; k < sPatchCount && !next; k++)
+            next = PW(sPatch[k]) == cell + 14 || PW(sPatch[k]) == cell + 24;
+        for (k = 12; k < 64; k++)
+            if ((k & 31) >= 12 && cell[k] >> 12 == (next ? 11 : 12))
+                cell[k] = (u16)((cell[k] & 0xFFF) | (next ? 12 : 11) << 12);
+    }
+    for (r = 11; r <= 12; r++)
+    {
+        u32 idx = 512 + r * 16 + 15, c = GetIndex(idx), want = box == r ? 0 : 0x7FFF;
+        if ((c & 0x7FFF) != want && (PAL[idx - 14] & 0x7FFF) == 0x7FFF)     // (not in a fade)
+            SetIndex(idx, want);
+        for (k = 0; k < sIndexCount; k++)          // (and the shown page's own colour for it, or it comes back)
+            if ((sIndexUndo[sIndexCount + k] >> 16 & 1023) == idx)
+                sIndexUndo[sIndexCount + k] = (sIndexUndo[sIndexCount + k] & 0xFFFF0000) | want;
+    }
+}
+
 static void ThemeBg_(void *bgl, u32 phase)
 {
     if (phase == 0)
@@ -2319,6 +2363,8 @@ static void ThemeBg_(void *bgl, u32 phase)
         if (had != 0)
             gRhScreenSig.t[9] = l0 | *(vu16 *)0x04000006 << 16;    // VPROBE (the old patches' undo, after the maps)
 #endif
+        if (sBgPend != 0 && sCurCfg == 0x54F4A043 && !sPalMode && RHCT_UiTheme() == RH_THEME_AMOLED)
+            MartFill();
         if (sBgPend != 0 && sEarlyOk && !sPalMode)
             TilePatches(FALSE);         // (the maps just copied: the shown screen's tile patches on them, before they show)
         // (Check Moves: its cards' type colours with its map - the sprites are in already - not a loop later)
@@ -3088,7 +3134,18 @@ static void ThemePltt_(u32 at, u32 size, u16 *src)
 #define RH_T1(i) do { } while (0)
 #endif
 static void ThemeTask(void *task, void *data) { sLoopDone = FALSE; sLoopWait = 0; RH_T0(); if (!sLateDone) ThemeTask_(task, data); sLateDone = FALSE; RH_T1(0); }
-static void RegTask(void *task, void *data) { RH_T0(); RegTask_(task, data); RH_T1(1); }
+static void RegTask(void *task, void *data)
+{
+    // (every vertical blank: the game shows a message box and then loads for a few frames)
+    BOOL mart = sPgShown != 0 && sLastCfg == 0x54F4A043 && !sPalMode && RHCT_UiTheme() == RH_THEME_AMOLED;
+    RH_T0();
+    if (mart)
+        MartFill();
+    RegTask_(task, data);
+    if (mart && sPgShown != 0 && sLastCfg == 0x54F4A043)
+        MartFill();
+    RH_T1(1);
+}
 static void ThemeOam(u32 offset, u32 size, u16 *src) { RH_T0(); ThemeOam_(offset, size, src); RH_T1(2); }
 static void ThemePltt(u32 at, u32 size, u16 *src) { RH_T0(); ThemePltt_(at, size, src); RH_T1(4); }
 static void EarlyTask(void *task, void *data)

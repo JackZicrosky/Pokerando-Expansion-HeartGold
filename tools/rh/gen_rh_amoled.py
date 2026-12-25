@@ -105,6 +105,7 @@ _rules(239, 15, {15: (19, 8, 8), 8: (11, 6, 6), 12: 5})
 # - the pop-up menus (Call / Sort / Quit): dark, as the YES / NO buttons
 _rules(165, 0, {3: 3, 14: 7, 13: 0, 11: 4, 12: 5})
 # - the big choice menus (Yes / No, the PC): the greens and frames of the owner's Mart menu (picture 53)
+_rules(239, 0, {64: 18, 65: 4, 66: 31, 67: 4, 68: 31})     # their letters stay white (picture 53)
 # the mailbox's names (blue: a boy's, red: a girl's) stay bright on the dark letters, their shadows are dark
 _rules(252, 2, {r * 16 + i: c for r in (1, 2) for i, c in ((2, (12, 18, 31)), (3, (3, 5, 10)), (4, (31, 14, 14)), (5, (10, 3, 3)))})
 _rules(220, 0, {15: 0})                     # the Apricorn Box's message windows are filled with black
@@ -265,8 +266,10 @@ def dark(o, row):
 # fonts on screens that write with the font's fill colour (entry 15, black in the theme; shadow 14). FONT_BASE: by the last
 # palette file loaded that isn't a font; FONT_PREV: by the one loaded just before
 FONT_FILL = {14: 11, 15: 31}
-FONT_BASE = {(16, 7): [(110, 0), (183, 196), (118, 3)], (16, 8): [(225, 4)]}      # the move relearner's names and labels, the records' titles
+FONT_BASE = {(16, 7): [(110, 0), (183, 196), (118, 3), (60, 15)], (16, 8): [(225, 4), (60, 15)]}      # the move relearner's names and labels, the records' titles
 FONT_PREV = {(16, 8): [(88, 3)]}            # the Wi-Fi screens' title
+# (the Mart, 60/15: its labels' shadows as in pictures 54-57; its message boxes, filled with 15, turn black by MartFill)
+FONT_SHADOW = {((16, 7), (60, 15)): 0, ((16, 8), (60, 15)): 0x2505}
 
 
 def narc_path(n):
@@ -551,6 +554,7 @@ def main():
                     var = list(loaded.get((n, f, ctx), new))
                     for i, g_ in FONT_FILL.items():
                         var[i] = pack(g_, g_, g_)
+                    var[14] = FONT_SHADOW.get(((n, f), (a_, b_)), var[14])
                     var[1], var[2] = pack(31, 31, 31), pack(11, 11, 11)
                     entries = [e_ for e_ in entries if e_[:2] != ((n << 16) | f, ctx)]
                     entries.append(((n << 16) | f, ctx, STARTS[(n, f)], var))
