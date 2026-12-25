@@ -162,4 +162,9 @@ BAD={263:0x2df,264:0x2df,267:0x6d86,268:0x2529}
 for n,q in J.items():
     ip=dict(map(tuple,q.get('ipatch',[])))
     if all(ip.get(k)==c for k,c in BAD.items()): print('HP box:',n); q['ipatch']=[e for e in q['ipatch'] if e[0] not in BAD]
+# the field menu with its cursor (26), loaded while the theme is on (every real one but the tests' first): its files come with picture 25's
+# colours, and 25's rule has been on its buttons (key entry 0x842, not 0x4aae). Those too; the chosen button, header and X as the game's
+q=J['26_field_menu_cursor.png']; r=q['rules'][0]; assert r[:4]==[3,127,2,19118] and len(q['rules'])==1
+q['rules']+=[[3,127,2,0x842,list(r[4]),r[5]],[3,127,2,0x4a3c,[0x6fb9,0x5f52,0x46cb,0x2a25,0x7fff],1<<3|1<<4|1<<5|1<<8|1<<15]]
+q['ipatch']+=[[517,0x2203]]+[[915+i,c] for i,c in enumerate((0x3b23,0x2ea3,0x2203,0x77bc,0x737a,0x6b38,0x62f5,0x5ab3,0x5270,0x4e2e))]
 if len(sys.argv)>1: json.dump(J,open('screens.json','w'))

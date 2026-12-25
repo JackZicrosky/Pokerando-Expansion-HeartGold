@@ -14,6 +14,10 @@ OUT = SP + os.environ.get('CAPOUT', '/caps')
 os.makedirs(OUT, exist_ok=True)
 mode, save = sys.argv[1], sys.argv[2]
 cont = not save.endswith('@'); save = save.rstrip('@')      # SAVE@ = stay on the title screen
+# AMOLED as in real play: saved in the game, so it is on when CONTINUE loads the field (switched on later, the field's own palette files
+# keep the game's colours: the field menu with its cursor looked right in every test and wrong in play). themesav.py makes the
+# SAVE_am.sav files. LATETHEME=1: the old way
+if mode == 'am' and save != 'none' and not os.environ.get('LATETHEME') and os.path.exists(SP + '/' + save[:-4] + '_am.sav'): save = save[:-4] + '_am.sav'
 h = Harness(os.environ.get('ROM', '/mnt/d/AI shit/Claude/Pokemon Romhack Stuff/HeartGold/source/test.nds'), None if save == 'none' else SP + '/' + save)
 m = h.emu.memory.unsigned
 if os.environ.get('RTC'):                       # RTC="YYYY-MM-DD HH:MM": a fixed clock (time of day, and the same RNG every run)
