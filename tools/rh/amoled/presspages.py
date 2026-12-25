@@ -180,4 +180,5 @@ setp('34_save_prompt.png',{225:0x2d6b})
 # its message box: every cell's text as the owner's, not only the cells picture 34 has letters in ("a saved file." came out bold)
 q=J['34_save_prompt.png']; h={(e[0],e[1]) for e in q['vpatch']}
 q['vpatch']+=[[a,1,4,2] for r in range(19,23) for c in range(2,29) for a in [0x6207000+2*(32*r+c)+1] if (a,1) not in h]
+q['vpatch']=[e for e in q['vpatch'] if e!=[0x620117c,0,2,9]]      # (a shadow pixel of a cell that had kept the game's row)
 if len(sys.argv)>1: json.dump(J,open('screens.json','w'))
