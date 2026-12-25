@@ -421,6 +421,8 @@ static u16 *sPatchVal;      // each word as the theme left it (after sPatch's it
 static const u16 sNib[16] = { 0, 0xF, 0xF0, 0xFF, 0xF00, 0xF0F, 0xFF0, 0xFFF, 0xF000, 0xF00F, 0xF0F0, 0xF0FF, 0xFF00, 0xFF0F, 0xFFF0, 0xFFFF };
 #define PM(k)   sNib[(k) >> 22 & 15]                            // (its pixels)
 #define PO(k)   sNib[(k) >> 26 & 15]                            // (those the theme changed)
+#define PSPARE(k) ((k) >> 30 & 1)                              // (a tile of the theme's own, in VRAM the screen doesn't use: drawn over
+                                                               // whatever another screen left there - Options opened in a Mart)
 // the pixels (4 bits each) in which two words agree
 static u32 NibSame(u32 a, u32 b)
 {
@@ -432,7 +434,7 @@ static u32 NibSame(u32 a, u32 b)
 static u32 PatchOwn(u32 k, u32 m)      // (k with the changed pixels m)
 {
     m &= 0x1111;
-    return (k & 0x03FFFFFF) | ((m | m >> 3 | m >> 6 | m >> 9) & 15) << 26;
+    return (k & 0x43FFFFFF) | ((m | m >> 3 | m >> 6 | m >> 9) & 15) << 26;
 }
 u32 sCmMap;                 // the battle Check Moves map re-pointed at its type rows (src/battle/rh_hptext.c), or 0
 
@@ -668,8 +670,10 @@ static void TilePatches(BOOL undo)
 {
     u32 i, n = sPatchCount, skip = 0, lastA = 0xFFFFFFFF, was = 0;
     u32 *k = sPatch;
-    const u16 *f = (const u16 *)(k + n), *t = f + n;
+    u16 *f = (u16 *)(k + n);
+    const u16 *t = f + n;
     u16 *v = sPatchVal;
+    BOOL fresh = sPatchNew;
     if (!undo && !sPatchNew)
     {
         // (every word still as the theme left it: nothing to do - this runs every vertical blank, before the game's own
@@ -713,6 +717,19 @@ static void TilePatches(BOOL undo)
             m = own & NibSame(w, t[i]);
             if (m != 0)
                 *b = (u16)((w & ~m) | (f[i] & m));
+            continue;
+        }
+        if (PSPARE(k[i]))
+        {
+            // (once, when the page comes up, or where the game has emptied it since; what was there comes back at the undo)
+            if ((fresh || w == 0) && w != t[i])
+            {
+                f[i] = (u16)w;
+                *b = (u16)(w = t[i]);
+                own = 0xFFFF;
+            }
+            k[i] = PatchOwn(k[i], own);
+            v[i] = (u16)w;
             continue;
         }
         // (from = to: a check, not a patch - the pixel must be that, else the patches of the 32x32 sprite that starts
@@ -1326,34 +1343,50 @@ static struct RowRule *sRules;
 static u32 sRuleCount;
 static void RowRules(BOOL undo)
 {
-    u32 n, j, e, k;
-    for (n = 0; n < sRuleCount; n++)
-    {
-        struct RowRule *r = &sRules[n];
-        u32 blk = r->w[0] >> 16 & 3, key = r->w[0] >> 24 & 15, kc = r->w[1] & 0x7FFF, em = r->w[1] >> 16;
-        for (j = 0; j < 16; j++)
+    // (two passes: first every rule puts back what it replaced where its colours no longer belong, then the rules set
+    // theirs. A saved colour carries IDX_MARK: 0 = this rule replaced nothing there. Several rules may share a row - a
+    // page's rules for a chosen and an unchosen button - and one put 0 over another's colours: the menu's outlines black)
+    u32 n, j, e, k, pass;
+    for (pass = 0; pass < (undo ? 1 : 2); pass++)
+        for (n = 0; n < sRuleCount; n++)
         {
-            u32 base = blk * 256 + j * 16, kv;
-            if (!(r->w[0] >> j & 1))
-                continue;
-            kv = GetIndex(base + key);
-            if (!undo && (kv & IDX_MARK))
-                continue;                       // (ours still: unselected)
-            for (e = 0, k = 0; e < 16; e++)
+            struct RowRule *r = &sRules[n];
+            u32 blk = r->w[0] >> 16 & 3, key = r->w[0] >> 24 & 15, kc = r->w[1] & 0x7FFF, em = r->w[1] >> 16;
+            for (j = 0; j < 16; j++)
             {
-                if (!(em >> e & 1))
+                u32 base = blk * 256 + j * 16, kv;
+                BOOL on;
+                if (!(r->w[0] >> j & 1))
                     continue;
-                if (!undo && (kv & 0x7FFF) == kc)
+                kv = GetIndex(base + key);
+                if (!undo && (kv & IDX_MARK))
+                    continue;                       // (ours still: unselected)
+                on = !undo && (kv & 0x7FFF) == kc;
+                if (on != (BOOL)pass)
+                    continue;
+                for (e = 0, k = 0; e < 16; e++)
                 {
-                    r->save[j * 16 + e] = (u16)(GetIndex(base + e) & 0x7FFF);
-                    SetIndex(base + e, r->col[k] | IDX_MARK);
+                    u32 c;
+                    u16 *sv = &r->save[j * 16 + e];
+                    if (!(em >> e & 1))
+                        continue;
+                    c = GetIndex(base + e);
+                    if (!on)
+                    {
+                        if ((c & IDX_MARK) && (*sv & IDX_MARK))
+                            SetIndex(base + e, *sv & 0x7FFF);
+                        *sv = 0;
+                    }
+                    else if (c != (r->col[k] | IDX_MARK))
+                    {
+                        if (!(c & IDX_MARK) || !(*sv & IDX_MARK))
+                            *sv = (u16)(c | IDX_MARK);
+                        SetIndex(base + e, r->col[k] | IDX_MARK);
+                    }
+                    k++;
                 }
-                else if (GetIndex(base + e) & IDX_MARK)
-                    SetIndex(base + e, r->save[j * 16 + e]);
-                k++;
             }
         }
-    }
 }
 
 static BOOL sFuzzyShown, sFuzzyNext;    // the shown (next) page was found by FuzzyFind
@@ -3222,7 +3255,11 @@ static void ThemePltt_(u32 at, u32 size, u16 *src)
                 if (em >> e & 1)
                 {
                     if (base + e >= first && base + e < first + cnt)
+                    {
+                        if (!(src[base + e - first] & IDX_MARK))
+                            r->save[j * 16 + e] = (u16)(src[base + e - first] | IDX_MARK);
                         src[base + e - first] = (u16)(r->col[k] | IDX_MARK);
+                    }
                     k++;
                 }
         }

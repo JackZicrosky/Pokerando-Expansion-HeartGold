@@ -802,6 +802,21 @@ def pages(loaded):
             w_[1] |= 1 << n4
             w_[2] |= (v >> 24 & 15) << 4 * n4
             w_[3] |= (v >> 28) << 4 * n4
+        # tiles of the theme's own, in VRAM the screen doesn't use (all but a row or so of their pixels patched, from 0 all):
+        # whole words, marked (bit 30) - drawn whatever another screen left there (src: PSPARE)
+        tl_ = collections.defaultdict(list)
+        for w_ in words:
+            if w_[0] < 0x140000:                     # (background VRAM of both screens; 0x06400000 on: sprites)
+                tl_[w_[0] >> 4].append(w_)
+        spare_ = {t for t, L in tl_.items() if all(w_[2] == 0 for w_ in L)
+                  and sum(bin(w_[1]).count('1') for w_ in L) >= 47 and len({w_[0] for w_ in L}) == len(L)}
+        for t in spare_:
+            have = {w_[0] for w_ in tl_[t]}
+            words += [[a, 0, 0, 0] for a in range(t << 4, (t << 4) + 16) if a not in have]
+        words.sort(key=lambda w_: w_[0])
+        for w_ in words:
+            if w_[0] >> 4 in spare_:
+                w_[1] = 15 | 1 << 8                  # (all 4 pixels; bit 22 + 8 = 30)
         words = words[:8192]
         data += struct.pack('<I', len(words)) + b''.join(struct.pack('<I', w_[0] | w_[1] << 22) for w_ in words) \
             + b''.join(struct.pack('<H', w_[2]) for w_ in words) + b''.join(struct.pack('<H', w_[3]) for w_ in words)
