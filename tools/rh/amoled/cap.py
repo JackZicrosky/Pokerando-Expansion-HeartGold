@@ -314,6 +314,9 @@ for k in sys.argv[3:]:
                         struct.pack_into('<H', dd, A, e[0]); struct.pack_into('<H', dd, A + 2, e[1])
                         dd[D + 0x1B] = e[2] if e[2] <= 16 else 4; dd[D + 0x1E] = e[2]
                         if len(e) > 3: struct.pack_into('<H', ee, 6, e[3])
+                        if len(e) > 4:            # (SPECIES/ITEM/BALL/HP/MOVE1[/MOVE2..]: its moves, 10 PP each)
+                            B = order.index('B') * 32; mv = (list(e[4:8]) + [0] * 4)[:4]
+                            struct.pack_into('<4H', dd, B, *mv); struct.pack_into('<4B', dd, B + 8, *[10 if x else 0 for x in mv])
                         c2 = sum(struct.unpack('<64H', dd)) & 0xFFFF
                         q = o + slot * 236
                         struct.pack_into('<IHH', ram, q, pid, struct.unpack_from('<H', ram, o + 4)[0], c2)
@@ -493,6 +496,8 @@ for k in sys.argv[3:]:
         h.emu.input.touch_release()
     elif k == 'tup':                              # release the touch, no frames run
         h.emu.input.touch_release()
+    elif k == 'trel':                           # the touch let go, no frames run
+        h.emu.input.touch_release()
     elif k == 'rel':
         h.emu.input.touch_release(); h.run(20)
     elif k.startswith('paldump:'):              # paldump:NAME  all 4 palette RAMs (2 KB) -> caps/NAME.pal
@@ -562,6 +567,28 @@ for k in sys.argv[3:]:
                 print('TBAT at', hex(p_), flush=True)
             return 0
         h.emu.memory.register_exec(la_, tb_)
+    elif k.startswith('btype:'):                  # btype:HEX[,BALLS]  the next wild battle gets these battle type bits (20 Safari, 200 Pal Park,
+        ty_ = k[6:].split(','); bt1_ = []          # 1000 Bug Contest), and that many Safari / Park / Sport Balls
+        def bn_(a_, s_):
+            if not bt1_:
+                bt1_.append(1); h.emu.memory.register_arm9.r1 = int(ty_[0], 16); lr_ = h.emu.memory.register_arm9.r14 & ~1
+                def br2_(a2_, s2_):
+                    if len(bt1_) == 1:
+                        bt1_.append(1); q_ = h.emu.memory.register_arm9.r0 & 0xFFFFFFFF; print('BTYPE', hex(q_), hex(h.emu.memory.unsigned.read_long(q_)), flush=True)
+                        if len(ty_) > 1: h.emu.memory.write_long(q_ + int(ty_[2], 16), int(ty_[1]))
+                    return 0
+                h.emu.memory.register_exec(lr_, br2_)
+            return 0
+        h.emu.memory.register_exec(0x020518D8, bn_)
+    elif k.startswith('scmd:'):                   # scmd:N[,HEX]  the next talk runs script command N (its arguments' bytes) instead of its script
+        c_ = k[5:].split(','); import struct as st_
+        la_ = h.emu.memory.unsigned.read_long(0x020FAD00 + 96 * 4) & ~1; dn_ = []
+        def sc_(a_, s_):
+            if not dn_:
+                dn_.append(1); p_ = h.emu.memory.unsigned.read_long((h.emu.memory.register_arm9.r0 & 0xFFFFFFFF) + 8)
+                for i_, b_ in enumerate(st_.pack('<H', int(c_[0])) + bytes.fromhex(c_[1] if len(c_) > 1 else '') + st_.pack('<HH', 97, 2)): h.emu.memory.write_byte(p_ + i_, b_)
+            return 0
+        h.emu.memory.register_exec(la_, sc_)
     elif k.startswith('args:'):                   # args:ADDR  every call of that function: r0-r7, lr, 6 stack words
         def ar_(a_, s_):
             r_ = h.emu.memory.register_arm9; sp_ = r_.r13 & 0xFFFFFFFF

@@ -204,6 +204,10 @@ static u32 sAmCount;
 static u32 *sAmCache;       // the block read last (a screen loads files of one archive one after another), sAmCacheB
 static u32 *sAmFile;        // the table, open
 #define AM_BLOCK 32
+// (their memory is the blob's own: asked from the system heap - 20 KB kept free for the game - a battle had none left
+// for them, and every palette file came in with the Default theme's colours)
+#define AM_MAX_BLOCKS 80
+static u32 sAmFileMem[0x48 / 4], sAmCacheMem[AM_BLOCK * 4], sAmBlocksMem[AM_MAX_BLOCKS * 2];
 
 // Opens the table and looks (narc, file, context) up: the file position of its colours (the table stays open), or 0
 // (closed). With the blocks' first keys in memory: one read of the block, one of the entry's header.
@@ -227,12 +231,10 @@ static u32 AmoledFind(u32 *file, u32 narcId, s32 fileId, u32 ctx, u32 *start, u3
         return 0;
     if (sAmFile == NULL)                       // (opened once, kept open: opening by path costs a directory search)
     {
-        if ((sAmFile = SafeAlloc(FSFILE_SIZE)) == NULL)
-            return 0;
+        sAmFile = sAmFileMem;
         FS_InitFile(sAmFile);
         if (!FS_OpenFile(sAmFile, "data/rh_amoled.bin"))
         {
-            Heap_Free(sAmFile);
             sAmFile = NULL;
             return 0;
         }
@@ -246,9 +248,10 @@ static u32 AmoledFind(u32 *file, u32 narcId, s32 fileId, u32 ctx, u32 *start, u3
         for (i = 0; i < 10; i++)
             sArcMask[i] = hdr[2 + i];
         n = hdr[1];
-        if ((sAmCache == NULL && (sAmCache = SafeAlloc(AM_BLOCK * 16)) == NULL)
-            || (sAmBlocks = SafeAlloc((n + AM_BLOCK - 1) / AM_BLOCK * 8)) == NULL)
+        if (n > AM_MAX_BLOCKS * AM_BLOCK)      // (gen_rh_amoled.py stops before that)
             goto none;
+        sAmCache = sAmCacheMem;
+        sAmBlocks = sAmBlocksMem;
         for (b = 0; b * AM_BLOCK < n; b++)
         {
             FS_SeekFile(file, AM_HEADER + b * AM_BLOCK * 16, 0);
@@ -448,20 +451,24 @@ static u32 sCurCfg;
 // the game's map buffers about to be copied in the next vertical blank (EarlyTask): read in place of VRAM
 static const u16 *sOvr[8];
 static u16 sCurReg[48];
+// the battle's command menu is about to show (EarlyTask): its two maps are copied while their layers are still off; the
+// game turns those on (the second one behind, priority 3) at the start of its next step, which then loads for 10 frames
+// before the theme gets a turn - the menu showed that long without its page. Fingerprinted as it will be
+static u32 sMenuComes;      // (the layers that come: 0x300, or 0x100 in the Safari Zone and the Pal Park - no panels)
 static u32 ScreenSig(void)
 {
     u32 h = 2166136261u, eng, bg, i, lo, prev, nl = 0;
     sCurCfg = 2166136261u;
     for (eng = 0; eng < 2; eng++)
     {
-        u32 io = eng ? 0x04001000 : 0x04000000, disp = *(vu32 *)io;
+        u32 io = eng ? 0x04001000 : 0x04000000, disp = *(vu32 *)io | (eng ? sMenuComes : 0);
         for (bg = 0; bg < 4; bg++)
         {
             u32 cnt, cm, q, hb;
             const vu16 *map;
             if (!(disp & (0x100u << bg)) || (bg == 0 && !eng && (disp & 8)))
                 continue;           // (off, or the main engine's 3D layer: no tile map, what is there changes)
-            cnt = *(vu16 *)(io + 8 + bg * 2);
+            cnt = *(vu16 *)(io + 8 + bg * 2) | (eng && bg == 1 && sMenuComes == 0x300 ? 3 : 0);
             map = (const vu16 *)((eng ? 0x06200000 : 0x06000000 + ((disp >> 27) & 7) * 0x10000) + ((cnt >> 8) & 31) * 0x800);
             h = (h ^ cnt ^ bg << 16 ^ eng << 20) * 16777619u;
             sCurCfg = (sCurCfg ^ cnt ^ bg << 16 ^ eng << 20) * 16777619u;
@@ -695,14 +702,20 @@ static void TilePatches(BOOL undo)
         }
         // (from = to: a check, not a patch - the pixel must be that, else the patches of the 32x32 sprite that starts
         // there are left out: the field menu's registered item, another item has other pixels)
+        // (in a battle's lower map: the whole cell must match, its unchanged digits too, for that cell alone - a pressed
+        // button's cells share a digit with the idle one's, they were sent to other tiles: strips beside SHIFT)
         m = PM(k[i]) & NibSame(f[i], t[i]);
-        if (m & ~NibSame(w, f[i]))
+        BOOL cell = a >= 0x100000 && a < 0x104000 && ((const u32 *)0x023C4000)[0] == 0x54504852
+                    && ((const u32 *)0x023C4000)[1] == 0x31545854;
+        if (!cell && (m & ~NibSame(w, f[i])))
             skip = a + 256;
         if (a < skip)
             own = 0;
         else
         {
             m = PM(k[i]) & ~m & NibSame(w, f[i]);
+            if (cell && (PM(k[i]) & ~NibSame(w, f[i])) != 0)
+                m = 0;
             if (m != 0)
             {
                 *b = (u16)(w = (w & ~m) | (t[i] & m));
@@ -1091,6 +1104,8 @@ static u32 sFzCount;
 #define FZ_CFGS 40
 static u32 sFzCfg[FZ_CFGS], sFzCfgs, sFzNew;   // the learned screens' layer setups, each once (sFzCfgs 0: not known yet)
 static BOOL sFzFull;                           // (more than FZ_CFGS of them: not used)
+static u32 sFzTot;              // (the regions the best one was compared in)
+static BOOL sFzGood;             // (the last FuzzyFind: 5 of 6 regions the same)
 static u32 FuzzyScore(const u8 *e, u32 *best, u32 *bm, u32 *tie)
 {
     const u16 *r = (const u16 *)(e + 8);
@@ -1115,19 +1130,44 @@ static u32 FuzzyScore(const u8 *e, u32 *best, u32 *bm, u32 *tie)
     m = m << 8 | x;
     if (m > *bm)
     {
-        *bm = m; *best = *(const u32 *)e; *tie = 0;
+        *bm = m; *best = *(const u32 *)e; *tie = 0; sFzTot = tot;
     }
     else if (m == *bm && *(const u32 *)e != *best)
         *tie = 1;                      // (states of one family leading to the same screen: no tie)
     return 0;
 }
 
+// A battle's lower screen with one button pressed: the same layers, at most two of the regions of their maps differ from what
+// they were when the page came up - the page stays (its colours went for the length of the press: the summary's stat labels
+// turned white, the SHIFT button lost its outline)
+static u32 sPgShown, sObjCopyCount;
+static u32 sShownCfg;
+static u16 sShownReg[48];
+static BOOL SamePressed(void)
+{
+    u32 i, d = 0;
+    if (sPgShown == 0 || sShownCfg != sCurCfg || sObjCopyCount >= 8
+        || ((const u32 *)0x023C4000)[0] != 0x54504852 || ((const u32 *)0x023C4000)[1] != 0x31545854)
+        return FALSE;
+    for (i = 0; i < 48; i++)
+        d += sShownReg[i] != sCurReg[i];
+    return d <= 2;
+}
+
+static u32 sFzGoods;            // (sFzGood of the results kept, a bit each; the upper half: all regions the same)
+static BOOL sFzAll;
+static BOOL sPressed;            // (the lower screen is the shown one with a button pressed)
 static u32 FuzzyFind(u32 sig)
 {
     u32 k, n = 0, best = 0, bm = 0, tie = 0, *file;
     for (k = 0; k < FZ_CACHE; k++)
         if (sFzSig[k] == sig && sig != 0)
+        {
+            sFzGood = sFzGoods >> k & 1;
+            sFzAll = sFzGoods >> (k + 16) & 1;
             return sFzRes[k];
+        }
+    sFzGood = sFzAll = FALSE;
     if (sFzTable == NULL)
     {
         // (the table in memory when the system heap has room: read from the card for every fingerprint, a battle's
@@ -1149,7 +1189,10 @@ static u32 FuzzyFind(u32 sig)
         // (from the card right away, unless the last time was under a third of a second ago - a battle's animated maps
         // bring a new fingerprint every few frames: then once the screen holds still. Put off the first time, a pressed
         // battle button lost the menu's page for as long as the game was loading)
-        if (sRetry != 0 && sFrame - sRetry < 20 && sig != sWait)
+        // (not on a battle's Pokemon and bag screens: nothing moves there, and SUMMARY <-> CHECK MOVES within that time came
+        // up a loop late)
+        if (sRetry != 0 && sFrame - sRetry < 20 && sig != sWait && !sPressed
+            && !(sHpReady && *(vu16 *)0x0400100C == 0x010A))
         {
             sWait = sig;
             return 0;
@@ -1203,6 +1246,9 @@ static u32 FuzzyFind(u32 sig)
     k = sFzNext++ % FZ_CACHE;
     sFzSig[k] = sig;
     sFzRes[k] = tie ? 0 : best;
+    sFzGood = sFzRes[k] != 0 && (bm >> 8) * 6 >= sFzTot * 5;
+    sFzAll = sFzGood && bm >> 8 == sFzTot;
+    sFzGoods = (sFzGoods & ~(0x10001u << k)) | (u32)sFzGood << k | (u32)sFzAll << (k + 16);
     return sFzRes[k];
 }
 
@@ -1696,13 +1742,25 @@ static BOOL PalRowFlat(u32 idx)
 static volatile BOOL sSwitching;    // (ThemeTask is between two pages: the vertical blank leaves both alone)
 static u32 sBgFrame, sBgPend, sEarlyOk;
 static u32 sBgLoop;                 // (vertical blanks between the game's last two map copies)
+static BOOL sLoopDone;              // (the main loop is at its last wait: the maps it left are copied in the next vertical blank. It
+                                    // has two waits, two frames; a page found before the first - or a loop that took three
+                                    // frames - had its colours on the last screen for a frame)
+static u32 sLoopWait;
 static BOOL sPalEarly;              // (the waiting colours are of a page EarlyTask found: they belong to the next map copies)
 static BOOL sUpkeepLate;    // (the upkeep below is left to ThemeBg, after the game's map copies)
 static void Upkeep(BOOL early);
+static u32 sOffLate;            // (src/rh_theme.c RH_EngineBTogglePlanes)
+
 static void RegTask_(void *task, void *data)
 {
     u32 i;
     (void)task; (void)data;
+    if (sOffLate)
+    {
+        sOffLate = 0;
+        *(vu32 *)0x04001000 = (*(vu32 *)0x04001000 & 0xFFFFE0FF) | *(u32 *)0x021D21FC << 8;
+        OverlaysHide();
+    }
     if (!sPalMode)                              // (not under ThemeTask: it may be reading the list)
         sPassNo++;
 #if RH_TEST
@@ -1715,7 +1773,7 @@ static void RegTask_(void *task, void *data)
     // (EarlyTask's page in a main loop of two frames, done within the first: its maps come in the next blank, and so do
     // its colours, registers and sprites - a frame early they were on the last screen)
     // (or a page still being put in as the blank comes: its colours, registers and sprites were half in for a frame)
-    if ((sSwitching && sPalMode) || (sPalCommit && !sPalMode && sPalEarly && sBgLoop == 2 && sFrame == sBgFrame))
+    if ((sSwitching && sPalMode) || (sPalCommit && !sPalMode && sPalEarly && !sLoopDone && ++sLoopWait < 5))
     {
         Scanlines();
         sFrame++;
@@ -1744,7 +1802,8 @@ static void RegTask_(void *task, void *data)
     }
     if (!sPalMode && sOldCount != 0 && !sOldWait)
         OldUndo();
-    sUpkeepLate = sFrame - sBgFrame == 1 && !(sPatchNew && !sEarlyOk);
+    // (EarlyTask's page too: its maps come in this blank)
+    sUpkeepLate = (sFrame - sBgFrame == 1 && !(sPatchNew && !sEarlyOk)) || (sEarlyOk && sPalEarly);
     if (sUpkeepLate)
         sFrame++;
     else
@@ -1882,7 +1941,14 @@ static void ThemeTaskRun(void *task, void *data)
         // reached that entry) keeps the version shown. No page: the learned screen most like it (FuzzyFind)
         u32 v;
         BOOL fz = FALSE;
-        if (sEarly && FindPage(sig) == 0 && (sOvLeave = TRUE))       // (EarlyTask: a learned screen's exact fingerprint only - the rest
+        // (a pressed state with a page of its own - CANCEL's, whatever the moves - is more like that one)
+        sPressed = sig != 0 && FindPage(sig) == 0 && SamePressed();
+        if (sPressed && ((v = FuzzyFind(sig)) == 0 || !sFzAll || v == sLastSig))
+            sig = sLastSig;
+        else if (sEarly && sMenuComes != 0x300 && FindPage(sig) == 0
+                 && !(((const u32 *)0x023C4000)[0] == 0x54504852 && ((const u32 *)0x023C4000)[1] == 0x31545854
+                      && FuzzyFind(sig) != 0 && sFzGood)    // (a battle's screen with other texts: the summary's labels were white for two frames)
+                 && (sOvLeave = TRUE))       // (EarlyTask: a learned screen's exact fingerprint only - the rest
             return;                             // in ThemeTask, as before: Check Moves came up with the wrong page)
         if ((i = FindPage(sig)) == 0 && sig != 0 && (v = FuzzyFind(sig)) != 0)
         {
@@ -1932,6 +1998,9 @@ static void ThemeTaskRun(void *task, void *data)
     {
         sLastSig = sig;
         sSwitching = TRUE;
+        sShownCfg = sCurCfg;
+        for (i = 0; i < 48; i++)
+            sShownReg[i] = sCurReg[i];
 #if RH_TEST && !RH_TIMERS
         gRhScreenSig.t[14] = *(vu16 *)0x04000006 | (sPalMode) << 15 | sHoldTick << 16;   // VPROBE
 #endif
@@ -2199,8 +2268,17 @@ static void EarlyTask_(void *task, void *data)
     if (n != 0)
     {
         sEarly = 1;
+        sMenuComes = 0;
+        if (sOvr[4] != NULL && (*(vu32 *)0x04001000 >> 8 & 3) == 0
+            && ((const u32 *)0x023C4000)[0] == 0x54504852 && ((const u32 *)0x023C4000)[1] == 0x31545854)
+            sMenuComes = sOvr[5] != NULL ? 0x300 : 0x100;
         ThemeTask_(task, data);
         sEarly = 0;
+        // (its 1150 tile patches are of tiles only the layers still off use: now, not in the blank, where they pushed the
+        // game's copies 40 lines into the picture)
+        if (sMenuComes && sPatchNew && sOldCount == 0)
+            TilePatches(FALSE);
+        sMenuComes = 0;
         for (k = 0; k < 8; k++)
             sOvr[k] = NULL;
     }
@@ -2228,6 +2306,10 @@ static void ThemeBg_(void *bgl, u32 phase)
 #endif
         if (sBgPend != 0 && sEarlyOk && !sPalMode)
             TilePatches(FALSE);         // (the maps just copied: the shown screen's tile patches on them, before they show)
+        // (Check Moves: its cards' type colours with its map - the sprites are in already - not a loop later)
+        if (sBgPend != 0 && !sPalMode && *(vu16 *)0x0400100C == 0x010A && ((const u32 *)0x023C4000)[0] == 0x54504852
+            && ((const u32 *)0x023C4000)[1] == 0x31545854 && sHpReady && RHCT_UiTheme() == RH_THEME_AMOLED)
+            sCmMap = ((u32 (*)(void))((const u32 *)0x023C4000)[5])();
         if (sUpkeepLate)
             Upkeep(FALSE);
         sEarlyOk = 0;       // (only the maps EarlyTask looked at: another screen's got the last page's patches - Check Moves)
@@ -2979,11 +3061,23 @@ static void ThemePltt_(u32 at, u32 size, u16 *src)
 #define RH_T0() do { } while (0)
 #define RH_T1(i) do { } while (0)
 #endif
-static void ThemeTask(void *task, void *data) { RH_T0(); if (!sLateDone) ThemeTask_(task, data); sLateDone = FALSE; RH_T1(0); }
+static void ThemeTask(void *task, void *data) { sLoopDone = FALSE; sLoopWait = 0; RH_T0(); if (!sLateDone) ThemeTask_(task, data); sLateDone = FALSE; RH_T1(0); }
 static void RegTask(void *task, void *data) { RH_T0(); RegTask_(task, data); RH_T1(1); }
 static void ThemeOam(u32 offset, u32 size, u16 *src) { RH_T0(); ThemeOam_(offset, size, src); RH_T1(2); }
 static void ThemePltt(u32 at, u32 size, u16 *src) { RH_T0(); ThemePltt_(at, size, src); RH_T1(4); }
-static void EarlyTask(void *task, void *data) { RH_T0(); EarlyTask_(task, data); RH_T1(3); }
+static void EarlyTask(void *task, void *data)
+{
+    // (which of the main loop's two calls: the queue's return address into it, 0x02000DF4 before the first wait, 0x02000E1A
+    // before the last)
+    register u32 *sp asm("sp");
+    u32 k, last = 0;
+    for (k = 0; k < 48 && last == 0; k++)
+        last = sp[k] == 0x02000DF5 ? 1 : sp[k] == 0x02000E1B ? 2 : 0;
+    RH_T0();
+    EarlyTask_(task, data);
+    RH_T1(3);
+    sLoopDone = last != 1;
+}
 static void ThemeBg(void *bgl, u32 phase) { ThemeBg_(bgl, phase); }
 // the game just copied (part of) a layer's map: the shown screen's patches on those cells at once - only when every one
 // of them holds what the patch was learned from (else it is another screen's map: the next pass decides)
@@ -3033,4 +3127,4 @@ static void ThemeMap(u32 bg, const u16 *src, u32 offset, u32 size)
 
 __attribute__((section(".rhtb_header"), used))
 const struct RhThemeBlob gRhThemeBlobHeader = { RHTB_MAGIC, ThemePalette, ThemeRead, ThemeOam, ThemePltt, ThemeBg, ThemeMap,
-                                                    &sObjCopyCount, &sRegCount, sSlotOwn, sObjTileMask, sActPal, OverlaysHide, &sRegs };
+                                                    &sObjCopyCount, &sRegCount, sSlotOwn, sObjTileMask, sActPal, OverlaysHide, &sRegs, &sOffLate };

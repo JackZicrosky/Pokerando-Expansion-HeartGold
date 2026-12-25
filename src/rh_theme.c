@@ -313,6 +313,16 @@ void RH_EngineBTogglePlanes(u32 planes, u32 on)
     if (on == 1 ? (*shown & planes) != 0 : (*shown & planes) == 0)
         return;
     *shown ^= planes;
+    if (on != 1 && planes == 1 && *(vu16 *)0x04000006 - 1u < 190 && sBlob != NULL && RHCT_UiTheme() == RH_THEME_AMOLED
+        && *(const u32 *)0x023C4000 == 0x54504852)
+    {
+        // (a battle: the theme's work on a new page came first, the button went from the middle of the picture on -
+        // in the next vertical blank then)
+        *sBlob->offLate = 1;
+        return;
+    }
+    if (sBlob != NULL)
+        *sBlob->offLate = 0;
     *(vu32 *)0x04001000 = (*(vu32 *)0x04001000 & 0xFFFFE0FF) | *shown << 8;
     if (on != 1 && (planes & 15) != 0 && sBlob != NULL && *sBlob->objCopies != 0 && RHCT_UiTheme() == RH_THEME_AMOLED)
         sBlob->layerOff();

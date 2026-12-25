@@ -35,6 +35,7 @@ struct RhThemeBlob
     const u32 *tileMask, *actPal;
     void (*layerOff)(void);                        // a background layer of the lower screen's engine was switched off
     u32 *const *regs;                              // (the register patches: value | offset from 0x04000000 << 16)
+    u32 *offLate;                                  // set: the lower engine's layers (*0x021D21FC) go in at the next vertical blank
 };
 
 // the file: { magic, image size, memory size (image + zeroed rest), relocation count }, the image, then the

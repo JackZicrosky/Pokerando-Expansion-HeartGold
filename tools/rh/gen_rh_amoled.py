@@ -17,7 +17,7 @@
 # owner changed it.
 # File layout: see src/rh_theme.c (AmoledFind).
 # Usage (repository root, WSL): python3 tools/rh/gen_rh_amoled.py
-import collections, json, os, struct, sys
+import collections, json, os, re, struct, sys
 
 ROOT = 'base/root/'
 LEARNED = 'tools/rh/amoled/learned.json'
@@ -162,6 +162,7 @@ _rules(144, 62, {17: 31, 18: 11})           # the Town Map's place name
 _rules(244, 5, {1: (13, 14, 16)})           # Performance: the Pokemon's name is black on this strip (one row with the message box)
 _rules(82, 8, {1: 31, 2: 11, 15: 0})
 _rules(82, 12, {1: 0, 2: 0, 3: 2, 4: 9, 5: 5})
+_rules(8, 81, {15: 3, 2: 2, 3: 4, 4: 0})      # the SAFARI BALLS / PARK BALLS box: as the owner's HP boxes (8/71)
 _rules(87, 2, {33: 0})                      # Ball Capsules: the message window's fill
 _rules(239, 0, {43: (0, 8, 5), 44: (0, 9, 6), 45: (0, 10, 7), 46: (2, 12, 7), 47: (3, 13, 8), 11: 4, 12: 7})
 # - Pokemon Storage (the boxes; white text on cream): black behind, the panels as the bag's and the Mart's, the boxes'
@@ -560,6 +561,7 @@ def main():
     for key, ctx, start, new in entries:
         offs.append(base + len(data))
         data += struct.pack('<%dH' % len(new), *new)
+    assert len(entries) <= 80 * 32, 'more colour entries than rhtheme/ AM_MAX_BLOCKS holds'
     out = bytearray(b'RHA4' + struct.pack('<I', len(entries)) + struct.pack('<10I', *mask))
     for (key, ctx, start, new), off in zip(entries, offs):
         assert len(new) < 0x10000 and start < 0x10000
@@ -652,13 +654,14 @@ def pages(loaded):
         cols = collections.defaultdict(set)
         for n in names:
             fol = dict(map(tuple, screens[n].get('follow', [])))
+            m_ = re.sub(r'^x_(saf_|pal_)?', '', n)      # (a pressed state's or the Safari's page: its picture's rules)
             for i, c in screens[n].get('ipatch', []):
                 # the trainer card (narc 49 file 0 = 512-767): what its palette already has is not patched again - the
                 # cards with stars (files 1-24) got the plain card's red lines and lost their stars
                 if n[:3] in ('32_', '33_') and 512 <= i < 768 and c & 0x7FFF == loaded[(49, 0, None)][i - 512] & 0x7FFF:
                     continue
                 # (the battle's lower screen likewise: 7 file 247 is the grass one, the other places have their own)
-                if n[:2] in ('60', '61', '66', '67', '68') and 520 <= i < 528 \
+                if m_[:2] in ('60', '61', '66', '67', '68') and 520 <= i < 528 \
                         and c & 0x7FFF == loaded[(7, 247, None)][i - 512] & 0x7FFF:
                     continue
                 # (Check Moves' buttons: the code's type colours, see vpatch above - the picture's fought them, a flicker)
@@ -667,7 +670,7 @@ def pages(loaded):
                 # (the HP boxes' text, learned from the picture as plain white and grey: a row of its own that
                 # src/battle/rh_hptext.c colours, and fades with the box - these put it back to white in the middle of a
                 # level-up's flash)
-                if n[:1] in '67' and (i, c & 0x7FFF) in ((510, 0x7FFF), (498, 0x2D6B)):
+                if m_[:1] in '67' and (i, c & 0x7FFF) in ((510, 0x7FFF), (498, 0x2D6B)):
                     continue
                 # (its panels behind the buttons, tools/rh/amoled/family.py 'follow': bit 29, they follow the place's
                 # background; bits 26, 27: its entry 523, 522 or 521)
