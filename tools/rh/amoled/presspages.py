@@ -81,6 +81,16 @@ for h in sorted({q[0]&~1 for q in p['vpatch'] if q[0]<0x6208000}):
     for q in range(4):
         n=e>>4*q&15
         if (h+q//2,q&1) not in have: p['vpatch'].append([h+q//2,q&1,n,n])
+# the card's edge at its middle line: its tile (0x1c9) is the blue buttons' too, and no entry is free in both rows for its light green (715).
+# The card's two cells get a tile nobody uses there (0x31f), drawn as the other with that green
+F,TT=0x620b920,0x620e3e0; P={(q[0],q[1]):q[3] for q in p['vpatch']}; nib=lambda a,i: v[0x810E0+a-0x6200000+i//2]>>4*(i&1)&15
+assert not any(TT<=q[0]<TT+32 for q in p['vpatch'])
+for i in range(64):
+    t=11 if i in(33,41) else P.get((F+i//2,i&1),nib(F,i))
+    if t!=nib(TT,i): p['vpatch'].append([TT+i//2,i&1,nib(TT,i),t])
+for h in(0x6200a84,0x6200aba):
+    e=w(v,0x810E0+h-0x6200000); assert e&0xf3ff==0xc1c9 and (h,0) not in {(q[0],q[1]) for q in p['vpatch']}; n=(e&~0x3ff)|0x31f
+    p['vpatch']+=[[h+q//2,q&1,e>>4*q&15,n>>4*q&15] for q in range(4)]
 p['vpatch']=sorted(map(list,p['vpatch']))
 # the summary's texts sit in two buffers (another after each Pokemon, and from CHECK MOVES): the same page
 v=open('caps_src/id_iw1.vram2','rb').read(); p=J['71_battle_summary.png']; g=sigpy.sig(v,'vram2',False); assert g not in allsig
@@ -146,4 +156,10 @@ q=J['53_mart_buy_sell_menu.png']; q['ipatch']=[e for e in q['ipatch'] if e[0]!=5
 for q in (J['x_27_pokedex_slide.png'],J['28_pokedex_list.png']):
     for k in q['cols']:
         if k.startswith('68,2,'): q['cols'][k]={'147':0x16fe,'145':0,'156':0x14a5}.get(k.split(',')[2].split('@')[0],q['cols'][k])
+# the first press stage's pages: four colours of the HP box (its bar's dark line, the EXP bar) learned wrongly from picture 67, where
+# they are the game's: the bars changed for the 2-3 frames of every press
+BAD={263:0x2df,264:0x2df,267:0x6d86,268:0x2529}
+for n,q in J.items():
+    ip=dict(map(tuple,q.get('ipatch',[])))
+    if all(ip.get(k)==c for k,c in BAD.items()): print('HP box:',n); q['ipatch']=[e for e in q['ipatch'] if e[0] not in BAD]
 if len(sys.argv)>1: json.dump(J,open('screens.json','w'))

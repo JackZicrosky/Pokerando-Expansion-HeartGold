@@ -691,19 +691,20 @@ static void TilePatches(BOOL undo)
             lastA = a;
             was = w;                             // (the word as it was, before its patches - it may have two)
         }
-        own = v[i] == was ? PO(k[i]) : 0;
+        // (most of the tile's patched words are no longer as the theme left them: the game has drawn another tile, the others are only
+        // equal by chance - the first dash of the Pokedex search's TYPE. Looked at while the page shows too: only the redrawn words
+        // lost their mark there, the chance one stood alone at the undo)
+        if (i >= tEnd)
+        {
+            s32 same = 0;
+            for (tEnd = i; tEnd < n && PA(k[tEnd]) >> 4 == a >> 4; tEnd++)
+                if (PO(k[tEnd]) != 0)
+                    same += *PW(k[tEnd]) == v[tEnd] ? 1 : -1;
+            tDrawn = same < 0;
+        }
+        own = v[i] == was && !tDrawn ? PO(k[i]) : 0;
         if (undo)
         {
-            // (most of the tile's patched words are not as the theme left them: the next screen's tile, whose others are only
-            // equal by chance - the first dash of the Pokedex search's TYPE)
-            if (i >= tEnd)
-            {
-                s32 same = 0;
-                for (tEnd = i; tEnd < n && PA(k[tEnd]) >> 4 == a >> 4; tEnd++)
-                    if (PO(k[tEnd]) != 0)
-                        same += *PW(k[tEnd]) == v[tEnd] ? 1 : -1;
-                tDrawn = same < 0;
-            }
             if (tDrawn)
                 continue;
             // only the pixels the theme changed, in words still as it left them: the game may already have drawn the

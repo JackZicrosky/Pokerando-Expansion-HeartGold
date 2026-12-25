@@ -113,6 +113,14 @@ for k in sys.argv[3:]:
             PENDING_NOPAGES[0] = True                            # (once the theme's code is loaded: next token)
     elif k == 'themeoff':                         # as the Options menu sets it
         for a in play.find_all_rh_settings(h.emu.memory): h.emu.memory.write_byte(a + 213, 0)
+    elif k.startswith('bob:'):                    # bob:N  battle: until the player's HP box (it bobs, 36 frames) has just come to height N (its sprites' top line) with the message icon lit
+        u_ = h.emu.memory.unsigned; pv_ = None; seen_ = {}
+        for i_ in range(700):
+            ys_ = [u_.read_short(0x07000000 + 8 * q_) & 255 for q_ in range(128) if u_.read_short(0x07000000 + 8 * q_) & 0x300 != 0x200 and 128 <= u_.read_short(0x07000002 + 8 * q_) & 511 < 250]
+            y_ = min([v_ for v_ in ys_ if 80 <= v_ <= 110] or [0]); lit_ = u_.read_short(0x05000000 + 376) & 0x7FFF != u_.read_short(0x05000000 + 374) & 0x7FFF; seen_[y_] = seen_.get(y_, 0) + 1
+            if lit_ and y_ == int(k[4:]) and pv_ is not None and pv_ != y_: break
+            pv_ = y_; h.run(1)
+        else: print('WARN bob', seen_)
     elif k == 'iconon':                           # battle: until the message box's blinking icon has just been lit (entry 188 no more the box's, 187); the owner's pictures of presses have it lit
         rp_ = lambda i_: h.emu.memory.unsigned.read_short(0x05000000 + 2 * i_) & 0x7FFF
         was_ = True
