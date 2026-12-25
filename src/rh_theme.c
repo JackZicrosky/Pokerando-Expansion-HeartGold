@@ -210,6 +210,12 @@ static void CopyHw(vu16 *dst, const u16 *from, u32 size)
         *dst++ = *from++;
 }
 
+// the battle overlay (0x023C4000, src/battle/rh_hptext.c) is all there: its first words are, before the rest, while it is
+// read from the card - the sprite copies and the vertical blank come in the middle of that, and a call into it ran through
+// what was not there yet (the game froze going into a battle). Set by the game's main loop only (ThemeTaskRun), which
+// waits for the whole read; cleared as soon as the overlay is gone
+u32 gRhHpReady;
+
 static void LoadOam(const u32 *src, u32 offset, u32 size, u32 part)
 {
     const u32 *hp = (const u32 *)0x023C4000;
@@ -252,7 +258,7 @@ static void LoadOam(const u32 *src, u32 offset, u32 size, u32 part)
         }
     }
 #endif
-    if (part != 0 && hp[0] == 0x54504852 && (part != 4 || size > 8 || (((const u32 *)hp[8])[offset >> 8 & 3] >> (offset >> 3 & 31) & 1)) && RHCT_UiTheme() == RH_THEME_AMOLED && hp[1] == 0x31545854)
+    if (part != 0 && gRhHpReady && hp[0] == 0x54504852 && (part != 4 || size > 8 || (((const u32 *)hp[8])[offset >> 8 & 3] >> (offset >> 3 & 31) & 1)) && RHCT_UiTheme() == RH_THEME_AMOLED && hp[1] == 0x31545854)
     {
         // (a copy of only some sprites may have overwritten an overlay: RH_HpSync says so, then they go back in)
         if (((u32 (*)(u32, u32))hp[part])(offset, size) && part == 4)
@@ -337,6 +343,8 @@ static void LoadPltt(const u32 *src, u32 offset, u32 size, u32 area)
                 k[i] = s[i];
         sBlob->pltt(area + offset, size, s);
         CopyHw((vu16 *)(0x05000000 + area + offset), s, size);
+        if (area == 0x200 && gRhHpReady && ((const u32 *)0x023C4000)[0] == 0x54504852)
+            ((void (*)(void))((const u32 *)0x023C4000)[9])();    // (the HP boxes' text: a colour row of its own, RH_HpColour)
         if (keep)
             for (i = 0; i < n; i++)
                 if (s[i] != k[i])

@@ -138,30 +138,27 @@ static BOOL IsHpRow(u32 r)
         && (GetBuf(256 + r * 16 + 8, FALSE) & 0x7FFF) == 0x02DF;
 }
 
-// the overlays' colour c faded as far as the box art is (the game fades the palettes, e.g. to black when the battle
-// ends; the overlays' own row is not one it fades): measured on the box row's entry 8 (yellow, red 31) and 2 (dark)
+// the overlays' colour c faded as far as the box art is (the game fades the palettes: to black when the battle ends,
+// toward light blue at a level-up; the overlays' own row is not one it fades). Any fade is u + (target - u) * k / 16 on
+// every entry: what is left of a colour is the distance between two of the box row's entries, 8 (yellow, red 31) and 2
+// (dark), now against unfaded - and entry 2 itself says how much of the target came in
 static u32 Faded(u32 c, u32 boxRow)
 {
     u32 u8_ = GetBuf(256 + boxRow * 16 + 8, FALSE) & 0x7FFF, c8 = OBJ_PAL[boxRow * 16 + 8] & 0x7FFF;
     u32 u2 = GetBuf(256 + boxRow * 16 + 2, FALSE) & 0x7FFF, c2 = OBJ_PAL[boxRow * 16 + 2] & 0x7FFF;
-    u32 k, out = 0, sh;
-    if (c8 == u8_ && c2 == u2)
+    s32 full = (s32)(u8_ & 31) - (s32)(u2 & 31), left = (s32)(c8 & 31) - (s32)(c2 & 31), v;
+    u32 out = 0, sh;
+    if ((c8 == u8_ && c2 == u2) || full <= 0)
         return c;
-    if ((c8 & 31) < (u8_ & 31))                          // toward black: how much of red 31 is left
+    if (left < 0)
+        left = 0;
+    left = left * 16 / full;
+    for (sh = 0; sh < 15; sh += 5)
     {
-        k = (c8 & 31) * 16 / ((u8_ & 31) ? (u8_ & 31) : 1);
-        for (sh = 0; sh < 15; sh += 5)
-            out |= ((c >> sh & 31) * k / 16) << sh;
-        return out;
+        v = (s32)(c2 >> sh & 31) + ((s32)(c >> sh & 31) - (s32)(u2 >> sh & 31)) * left / 16;
+        out |= (u32)(v < 0 ? 0 : v > 31 ? 31 : v) << sh;
     }
-    if ((c2 & 31) > (u2 & 31) && (u2 & 31) < 31)         // toward white
-    {
-        k = ((c2 & 31) - (u2 & 31)) * 16 / (31 - (u2 & 31));
-        for (sh = 0; sh < 15; sh += 5)
-            out |= ((c >> sh & 31) + (31 - (c >> sh & 31)) * k / 16) << sh;
-        return out;
-    }
-    return c;
+    return out;
 }
 
 static BOOL Free(u32 j)
@@ -197,6 +194,8 @@ static u32 Boxes(u32 shift, u16 *idx, const u8 **chr, u32 *used)
 }
 
 static u32 sRow;
+// (a box that flashes by itself, at a level-up, does it in another palette row: its text in a second row then, 0: none)
+static u32 sRow2, sBoxRow, sBoxRow2;
 static u8 sPut[MAX_PIECES];          // 1 + the OAM index of each box sprite's overlay (0: none)
 // (the OAM entries whose copy concerns RH_HpSync, a bit each: the overlays' and their box sprites', all of them while a
 // box sprite isn't known - src/rh_theme.c calls it only for those, the battle copies some 750 single sprites a frame)
@@ -213,6 +212,77 @@ static u32 SlotOf(u32 tile)
     for (s = 0; s < MAX_PIECES && !(sPiece[s].tile == tile && sPiece[s].art != NO_ART && sPiece[s].sum); s++)
         ;
     return s;
+}
+
+static u32 OvlRow(u32 a2)
+{
+    return sRow2 != 0 && a2 >> 12 == sBoxRow2 ? sRow2 : sRow;
+}
+
+// the palette rows the boxes use, and the overlays' rows for them: ones no shown sprite uses
+static void Rows(const u16 *idx, u32 n, u32 used)
+{
+    u32 k;
+    for (sRow = 15; sRow > 2 && used & 1 << sRow; sRow--)
+        ;
+    if (sRow <= 2)
+        sRow = 0;
+    sRow2 = 0;
+    sBoxRow = OAM[idx[0] * 4 + 2] >> 12;
+    for (k = 1; k < n; k++)
+        if ((sBoxRow2 = OAM[idx[k] * 4 + 2] >> 12) != sBoxRow)
+        {
+            for (sRow2 = sRow; sRow2 > 2 && (sRow2 == sRow || used & 1 << sRow2); sRow2--)
+                ;
+            if (sRow2 <= 2)
+                sRow2 = 0;
+            break;
+        }
+}
+
+// the overlays' colours, from the box rows as they are now: every frame, and right after each of the game's copies of
+// its sprites' colours or its sprites (worked out in the main loop only, they were a step behind a box that flashed)
+void RH_HpColour(void)
+{
+    if (sRow == 0)
+        return;
+    OBJ_PAL[sRow * 16 + 14] = (u16)Faded(TEXT_COLOUR, sBoxRow);
+    OBJ_PAL[sRow * 16 + 2] = (u16)Faded(SHADOW_COLOUR, sBoxRow);
+    if (sRow2 == 0)
+        return;
+    OBJ_PAL[sRow2 * 16 + 14] = (u16)Faded(TEXT_COLOUR, sBoxRow2);
+    OBJ_PAL[sRow2 * 16 + 2] = (u16)Faded(SHADOW_COLOUR, sBoxRow2);
+}
+
+// a box now shows row r: a new one gets its overlay row at once (Rows, in the main loop, a few frames later: the first
+// step of a level-up's flash left the text white)
+static void BoxRow(u32 r)
+{
+    u32 i, used = 0;
+    if (r == sBoxRow || sRow == 0 || (sRow2 != 0 && r == sBoxRow2))
+        return;
+    for (i = 0; i < 128; i++)
+        if ((OAM[i * 4] & 0x300) != 0x200)
+            used |= 1 << (OAM[i * 4 + 2] >> 12);
+    for (i = sRow; i > 2 && (i == sRow || used & 1 << i); i--)
+        ;
+    if (i <= 2)
+        sBoxRow = r;                       // (none free: all the boxes' text goes with this one)
+    else
+    {
+        sRow2 = i;
+        sBoxRow2 = r;
+    }
+    RH_HpColour();
+}
+
+// overlay j as far back as its box sprite (third word a2): the game puts the box behind the level-up window's layer, its
+// text showed through the window
+static void SetPrio(u32 j, u32 a2)
+{
+    u32 o = OAM[j * 4 + 2], c = (o & 0x03FF) | (a2 & 0x0C00) | OvlRow(a2) << 12;
+    if (c != o)
+        OAM[j * 4 + 2] = (u16)c;
 }
 
 static void Insert(u32 shift, const u16 *idx, u32 n)
@@ -256,7 +326,10 @@ static void Insert(u32 shift, const u16 *idx, u32 n)
             if ((OAM[j * 4 + 2] & 1023) == OVL_SLOT(s) && OAM[j * 4] == a0 && OAM[j * 4 + 1] == a1)
                 break;
         if (j < at)
+        {
+            SetPrio(j, a2);
             continue;
+        }
         sMoved[s] = 0;
         for (j = 0; j < at && !Free(j); j++)
             ;
@@ -277,7 +350,7 @@ static void Insert(u32 shift, const u16 *idx, u32 n)
         }
         OAM[j * 4] = (u16)a0;
         OAM[j * 4 + 1] = (u16)a1;
-        OAM[j * 4 + 2] = (u16)((a2 & 0x0C00) | sRow << 12 | OVL_SLOT(s));
+        OAM[j * 4 + 2] = (u16)((a2 & 0x0C00) | OvlRow(a2) << 12 | OVL_SLOT(s));
         sPut[s] = (u8)(j + 1);
         sSyncAt[0] = sSyncAt[1] = sSyncAt[2] = sSyncAt[3] = 0xFFFFFFFF;
         sBoxAt[s] = 0;                    // (its box sprite: found by RH_HpSync's next full look)
@@ -340,16 +413,11 @@ void RH_HpText(void)
             sPiece[k].sum = sum;
         }
     }
-    // the overlays' palette row: one no shown sprite uses
-    for (sRow = 15; sRow > 2 && used & 1 << sRow; sRow--)
-        ;
-    if (sRow <= 2)
-    {
-        sRow = 0;
+    // the overlays' palette rows and colours
+    Rows(idx, n, used);
+    if (sRow == 0)
         return;
-    }
-    OBJ_PAL[sRow * 16 + 14] = (u16)Faded(TEXT_COLOUR, OAM[idx[0] * 4 + 2] >> 12);
-    OBJ_PAL[sRow * 16 + 2] = (u16)Faded(SHADOW_COLOUR, OAM[idx[0] * 4 + 2] >> 12);
+    RH_HpColour();
     Insert(shift, idx, n);
 }
 
@@ -361,6 +429,10 @@ void RH_HpOam(void)
     const u8 *chr[MAX_PIECES];
     if (!(dispcnt & 0x10) || shift < 6 || sRow == 0 || (n = Boxes(shift, idx, chr, &used)) == 0)
         return;
+    Rows(idx, n, used);
+    if (sRow == 0)
+        return;
+    RH_HpColour();
     Insert(shift, idx, n);
 }
 
@@ -369,6 +441,7 @@ void RH_HpOam(void)
 // (returns whether an overlay put in was overwritten by the copy: then they go in again, RH_HpOam)
 u32 RH_HpSync(u32 offset, u32 size)
 {
+    BOOL parked;
     u32 s, i, n, shift = 5 + (*(vu32 *)0x04000000 >> 20 & 3), lost = 0, a = offset / 8, b = (offset + size + 7) / 8;
     for (s = 0; s < MAX_PIECES; s++)
     {
@@ -392,13 +465,21 @@ u32 RH_HpSync(u32 offset, u32 size)
         // of them on each of the 125 single copies made Check Moves with four moves run at 12 frames a second)
         i = sBoxAt[s] == NO_BOX ? a : 0;
         n = sBoxAt[s] == NO_BOX && b < 128 ? b : 128;
+        // (one parked below the screen: only if this copy put it there - when the box moves on to another entry, an old
+        // parked one of its is still around, and its text was gone for two frames of the level-up's flash)
+        parked = FALSE;
         for (; i < n; i++)               // (the box sprite: 64x64; the game also has smaller sprites on its tiles)
             if (i != j && (OAM[i * 4 + 2] & 1023) == sPiece[s].tile && (OAM[i * 4] & 0x300) != 0x200
                 && OAM[i * 4] >> 14 == 0 && OAM[i * 4 + 1] >> 14 == 3)
-                break;
+            {
+                if ((OAM[i * 4] & 255) != 192)
+                    break;
+                if (i >= a && i < b)
+                    parked = TRUE;
+            }
         if (i >= n)
             i = 128;
-        if (i == 128 && sMoved[s] != 0)
+        if (i == 128 && !parked && sMoved[s] != 0)
         {
             // the entry Insert moved the box sprite to was used by the game: another free one (the box is still shown, its
             // own entry - the overlay's now - hasn't been written)
@@ -417,16 +498,15 @@ u32 RH_HpSync(u32 offset, u32 size)
         {
             OAM[j * 4] = 0x200;
             sBoxAt[s] = NO_BOX;
-        }
-        else if ((OAM[i * 4] & 255) == 192)
-        {
-            OAM[j * 4] = 0x200;             // (parked: Insert)
-            sPut[s] = 0;
+            if (parked)
+                sPut[s] = 0;                // (Insert)
         }
         else
         {
             OAM[j * 4] = OAM[i * 4];
             OAM[j * 4 + 1] = OAM[i * 4 + 1];
+            BoxRow(OAM[i * 4 + 2] >> 12);
+            SetPrio(j, OAM[i * 4 + 2]);
             sBoxAt[s] = (u8)(i + 1);
         }
     }
@@ -482,15 +562,46 @@ static u32 sRow12Seen, sRow12On;
 static u16 sRow12Last[5];
 static u8 sRow12Held[5];
 
+// The two big buttons of a question in battle (forget a move?, give up?, switch?): black with an outline in the button's
+// own colour, as the owner's FIGHT and RUN are; their rows are FIGHT's and CANCEL's, those screens have them otherwise.
+static u16 sTwoOrig[5];
+static BOOL sTwoOn;
+static void TwoButtons(void)
+{
+    static const u16 sIdx[5] = { 512 + 16 + 10, 512 + 64 + 5, 512 + 64 + 6, 512 + 64 + 7, 512 + 64 + 8 };
+    static const u16 sCol[5] = { 0x1CFD, 0x1084, 0x0C63, 0x0842, 0x0421 };
+    const vu16 *map = (const vu16 *)0x06206000;
+    u32 a = map[5 * 32 + 2], b = map[14 * 32 + 2], i;
+    // (the upper button's upper left part, up or pressed, and the lower one's below it)
+    BOOL on = *(vu16 *)0x04001008 == 0x0C02 && (a == 0x1042 || a == 0x11C2) && b >> 12 == 4;
+    if (!on && !sTwoOn)
+        return;
+    for (i = 0; i < 5; i++)
+    {
+        u32 c = GetIndex(sIdx[i]) & 0x7FFF;
+        if (on && c != sCol[i])
+        {
+            sTwoOrig[i] = (u16)c;
+            SetIndex(sIdx[i], sCol[i]);
+        }
+        else if (!on && c == sCol[i])
+            SetIndex(sIdx[i], sTwoOrig[i]);
+    }
+    sTwoOn = on;
+}
+
 u32 RH_BattleMoves(void)
 {
     // (entry 8: the border as the game draws it, the type's colour in any state of the screen; 1, 2, 5, 6: the
     // border as the owner's picture's tile patches draw it)
-    static const u8 sRow[4] = { 12, 7, 8, 10 }, sFrom[5] = { 6, 7, 8, 5, 5 }, sTo[5] = { 1, 2, 5, 6, 8 };
+    // (learning a move with four known: a fifth button below for the new one, and the screen's background and header are in
+    // row 8, that button's in 10 - Grass green all over the screen; rows 3 - 5 are not shown there)
+    static const u8 sRows[2][5] = { { 12, 7, 8, 10 }, { 12, 7, 3, 4, 5 } }, sFrom[5] = { 6, 7, 8, 5, 5 }, sTo[5] = { 1, 2, 5, 6, 8 };
     u16 *t = OV6_MOVE_ROWS;
     vu16 *oam = (vu16 *)0x07000400, *map;
     u32 i, k, sh = 5 + (*(vu32 *)0x04001000 >> 20 & 3);
-    u32 cmMap = 0, w5;
+    u32 cmMap = 0, w5, five;
+    const u8 *bRow;
     if (t[0] != 0x75CD || t[2] != 0x6AD7 || t[9] != 0x7319)      // (overlay 6 not loaded)
         return 0;
     if (t[1] == 0x7FFF)
@@ -498,21 +609,25 @@ u32 RH_BattleMoves(void)
         {
             t[16 * i + 1] = 0x1084; t[16 * i + 13] = 0x0842; t[16 * i + 14] = 0x0C63;
         }
+    TwoButtons();
     if (*(vu16 *)0x0400100C != 0x010A)                           // (sub BG2 of the battle party screens)
         return 0;
     map = (vu16 *)0x06200800;
+    w5 = map[18 * 32 + 8] >> 12;
+    five = w5 == 10 || w5 == 5;
+    bRow = sRows[five];
     for (k = 0; k < 128; k++, oam += 4)
     {
         u32 a0 = oam[0], a1 = oam[1], x = a1 & 511, y = a0 & 255, b, ty, w;
         const u16 *row;
-        if ((a0 & 0x300) == 0x200 || a0 >> 14 != 1 || a1 >> 14 != 2 || y < 48 || y >= 144 || (x & 127) >= 64)
+        if ((a0 & 0x300) == 0x200 || a0 >> 14 != 1 || a1 >> 14 != 2 || y < 48 || (y >= 144 ? !five : (x & 127) >= 64))
             continue;                  // (hidden, not a 32x16 icon, not on a button)
         w = *(vu32 *)(0x06600000 + ((oam[2] & 1023) << sh) + 28);
         for (ty = 0; ty < 18 && sIconWord[ty] != w; ty++)
             ;
         if (ty == 18)
             continue;
-        b = (y >= 96) * 2 + (x >= 128);
+        b = y >= 144 ? 4 : (y >= 96) * 2 + (x >= 128);
         row = t + 16 * (ty ? 19 - ty : 0);
         for (i = 0; i < 16; i++)       // (only what differs: the game's fades keep working)
         {
@@ -520,14 +635,16 @@ u32 RH_BattleMoves(void)
             for (w = 0; w < 5; w++)
                 if (sTo[w] == i)
                     c = row[sFrom[w]];
-            if (GetIndex(512 + sRow[b] * 16 + i) != c)
-                SetIndex(512 + sRow[b] * 16 + i, c);
+            if (GetIndex(512 + bRow[b] * 16 + i) != c)
+                SetIndex(512 + bRow[b] * 16 + i, c);
         }
         for (i = 0; i < 6 * 16 && b != 0; i++)
         {
             vu16 *e = map + (6 + (b >> 1) * 6 + i / 16) * 32 + (b & 1) * 16 + i % 16;
-            if (*e >> 12 == 12)
-                *e = (u16)((*e & 0x0FFF) | sRow[b] << 12);
+            if (b == 4)
+                e = map + (18 + i / 16) * 32 + 8 + i % 16;
+            if (*e >> 12 == (b == 4 ? 10 : 12))
+                *e = (u16)((*e & 0x0FFF) | bRow[b] << 12);
         }
         cmMap = (u32)map;
     }
@@ -562,9 +679,10 @@ u32 RH_BattleMoves(void)
             sRow12On &= ~(1u << w5);
         }
     }
-    return cmMap;
+    return five ? 0 : cmMap;
 }
 
 // the entry the theme looks for at the start of this overlay (0x023C4000)
-const u32 gRhHpTextEntry[9] __attribute__((section(".init"))) = { 0x54504852, 0x31545854, (u32)RH_HpText, (u32)RH_HpOam,
-    (u32)RH_HpSync, (u32)RH_BattleMoves, 0x4C424154, (u32)RH_MoveTable, (u32)sSyncAt };
+const u32 gRhHpTextEntry[10] __attribute__((section(".init"))) = { 0x54504852, 0x31545854, (u32)RH_HpText, (u32)RH_HpOam,
+    (u32)RH_HpSync, (u32)RH_BattleMoves, 0x4C424154, (u32)RH_MoveTable, (u32)sSyncAt,
+    (u32)RH_HpColour };

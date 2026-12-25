@@ -15,6 +15,8 @@ static inline struct RhPalBuf *ResidentData(const void *sym)
     return (struct RhPalBuf *)(a & ~1u);
 }
 #define sBufs ResidentData(gRhBufs)
+extern u32 gRhHpReady;              // the battle overlay is loaded, all of it (src/rh_theme.c)
+#define sHpReady (*(vu32 *)ResidentData(&gRhHpReady))
 #define SafeAlloc RH_ThemeSafeAlloc
 // A new screen's colours go into palette RAM in the vertical blank: ThemeTask runs early in the frame being drawn (line
 // 32-66) and a screen change takes 60-180 lines, so colours written straight into palette RAM showed half old and half
@@ -349,6 +351,14 @@ static const struct CodeColour sCodeColours[] = {
     // frame: the game sets it after the theme's tasks). An instruction: "movs r2, #0x23" -> "movs r2, #0" (plane 2
     // none), guarded by the next one ("movs r3, #6")
     { 0x0225A9A2, 0x2223, 0x2200, 0x0225A9A4, 0x2306 },
+    // the VS Recorder's opening screen: one colour all over, by the recorder's colour (green, pink, grey, yellow, red)
+    { 0x02244E94, 0x1642, 0x0460, 0x02244E90, 0x0088 },
+    { 0x02244E98, 0x357F, 0x0823, 0x02244E90, 0x0088 },
+    { 0x02244E9C, 0x3DEF, 0x0842, 0x02244E90, 0x0088 },
+    { 0x02244EA0, 0x031F, 0x0043, 0x02244E90, 0x0088 },
+    { 0x02244EA4, 0x00BC, 0x0003, 0x02244E90, 0x0088 },
+    { 0x02244EA8, 0x0131, 0x0022, 0x02244E90, 0x0088 },
+    { 0x02244EAC, 0x023F, 0x0043, 0x02244E90, 0x0088 },
 };
 #define DC_FlushRange_      ((void (*)(void *, u32))0x020D2894)       // ARM
 #define IC_InvalidateRange_ ((void (*)(void *, u32))0x020D28D0)       // ARM
@@ -366,6 +376,27 @@ static void ThemeCodeColours(void)
             IC_InvalidateRange_((void *)(c->addr & ~31u), 32);
         }
     }
+}
+
+// The party screen's level-up window (Rare Candy; the main program's 0x0207DDFC) is written in palette row 0, whose white
+// is the names' as well: its paper stayed white. In the message box's row 13 it has that box's colours. The window's row
+// takes one more instruction; the two "add r1, sp, #0x24" before it become one in r6 (saved by the function, set again
+// before it is used). Put back when the theme is not on: this code is never loaded again.
+static void LevelUpWindow(BOOL on)
+{
+    static const u16 code[2][12] = {
+        { 0xA909, 0x8108, 0xA909, 0x8148, 0x2301, 0x2126, 0x9300, 0x200E, 0x9001, 0x200C, 0x9002, 0x2200 },
+        { 0xAE09, 0x8130, 0x8170, 0x2301, 0x2126, 0x9300, 0x200E, 0x9001, 0x200C, 0x9002, 0x200D, 0x9003 },
+    };
+    u16 *c = (u16 *)0x0207DE52;
+    u32 i;
+    if (c[0] == code[on][0] || c[0] != code[!on][0] || c[17] != (on ? 0x9203 : 0x2200))
+        return;
+    for (i = 0; i < 12; i++)
+        c[i < 2 ? i : i + 5] = code[on][i];
+    c[17] = on ? 0x2200 : 0x9203;
+    DC_FlushRange_((void *)0x0207DE40, 64);
+    IC_InvalidateRange_((void *)0x0207DE40, 64);
 }
 
 // Screen fingerprint: some screens show a palette that another screen loaded (Pokedex pages, battle menus, bag
@@ -1785,7 +1816,9 @@ skipCopies:
         // RH_MoveTable), every vertical blank - the game copies it during the FIGHT screen's load, when ThemeTask
         // doesn't run: the buttons came up white for 2 frames
         const u32 *hp = (const u32 *)0x023C4000;
-        if (hp[0] == 0x54504852 && hp[1] == 0x31545854 && hp[6] == 0x4C424154)
+        if (hp[0] != 0x54504852 || hp[1] != 0x31545854)
+            sHpReady = FALSE;
+        else if (sHpReady && hp[6] == 0x4C424154)
             ((void (*)(void))hp[7])();
     }
 }
@@ -1799,6 +1832,9 @@ static void ThemeTaskRun(void *task, void *data)
     u32 theme = RHCT_UiTheme(), sig, i, shown = 0;
     sHoldTick++;                               // (ThemeTask's runs)
     (void)task; (void)data;
+    LevelUpWindow(theme == RH_THEME_AMOLED);
+    // (the main loop: no overlay is half read here)
+    sHpReady = ((const u32 *)0x023C4000)[0] == 0x54504852 && ((const u32 *)0x023C4000)[1] == 0x31545854;
     if (theme != RH_THEME_AMOLED && theme != RH_THEME_IDS)
         return;
 #if RH_TEST
@@ -2230,7 +2266,7 @@ static void YesNoLetters(u32 *tiles)
     static const struct { u8 tile, line[8]; } in[] = {
         { 7, { 0x00, 0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0x00 } },
         { 8, { 0x00, 0x00, 0x00, 0x00, 0xC8, 0x48, 0x48, 0x45 } },
-        { 9, { 0x00, 0x00, 0x00, 0x00, 0xC7, 0x20, 0xAF, 0x20 } },
+        { 9, { 0x00, 0x00, 0x00, 0x00, 0xC7, 0x20, 0x20, 0x20 } },
         { 10, { 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00 } },
         { 12, { 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0x4C, 0x4C } },
         { 13, { 0x00, 0x00, 0x00, 0x00, 0x1C, 0x22, 0x22, 0x22 } },
@@ -2241,7 +2277,7 @@ static void YesNoLetters(u32 *tiles)
         { 28, { 0x22, 0x22, 0x22, 0x22, 0x1C, 0x00, 0x00, 0x00 } },
         { 37, { 0x00, 0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0x00 } },
         { 38, { 0x00, 0x00, 0x00, 0x00, 0xC8, 0x48, 0x48, 0x45 } },
-        { 39, { 0x00, 0x00, 0x00, 0x00, 0xC7, 0x20, 0xAF, 0x20 } },
+        { 39, { 0x00, 0x00, 0x00, 0x00, 0xC7, 0x20, 0x20, 0x20 } },
         { 40, { 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00 } },
         { 42, { 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0x4C, 0x4C } },
         { 43, { 0x00, 0x00, 0x00, 0x00, 0x1C, 0x22, 0x22, 0x22 } },
@@ -2324,9 +2360,9 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
     }
 #endif
     ThemeRead(narcId, fileId, start, size, data + start, TRUE, ctx);
-    if (narcId == 101 && fileId == 4)
+    if ((narcId == 101 && fileId == 4) || (narcId == 241 && fileId == 0))
     {
-        // (the Hall of Fame loads the font before its own colours, and writes with the font's fill colour)
+        // (the Hall of Fame and the Unown Report load the font before their own colours, and write with the font's fill colour)
         u32 r;
         for (r = 0; r < 1024; r += 16)
             if ((PAL[r + 1] & 0x7FFF) == 0x7FFF && (PAL[r + 15] & 0x7FFF) == 0)

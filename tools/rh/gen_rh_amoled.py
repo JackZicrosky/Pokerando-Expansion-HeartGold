@@ -87,6 +87,10 @@ def _rules(narc, file, cols):
 _rules(14, 7, {r_ * 16 + e_: c_ for r_ in (1, 2, 3) for e_, c_ in ((1, 31), (3, 26), (4, 22))})
 # - the YES / NO buttons (narc 152 file 0): the letters' insides, an entry of their own (rhtheme/ ButtonLetter)
 _rules(152, 0, {7: 31, 23: 31})
+# - forgetting a move in battle (narc 71 file 23): its purple header as dark as the owner made Check Moves' orange one
+#   (picture 72), the strip below as there; the red FORGET / CANCEL button as the owner's blue CANCEL (picture 61)
+_rules(71, 23, {8 * 16 + e_: c_ for e_, c_ in {10: (10, 5, 15), 9: (8, 5, 13), 11: (8, 5, 12), 1: 9, 8: 3, 5: 1}.items()})
+_rules(71, 23, {10 * 16 + e_: c_ for e_, c_ in {12: (10, 3, 2), 14: (8, 3, 3), 13: (7, 3, 3), 15: (5, 3, 3)}.items()})
 # - the pop-up menus (Call / Sort / Quit): dark, as the YES / NO buttons
 _rules(165, 0, {3: 3, 14: 7, 13: 0, 11: 4, 12: 5})
 # - the big choice menus (Yes / No, the PC): the greens and frames of the owner's Mart menu (picture 53)
@@ -105,6 +109,44 @@ for r_, c_ in enumerate([(27, 16, 21), (29, 16, 10), (28, 20, 7), (18, 24, 6), (
 for r_, c_ in enumerate([(23, 10, 15), (27, 12, 5), (23, 14, 1), (14, 18, 3), (3, 16, 6), (4, 16, 18), (4, 11, 25), (15, 7, 24)]):
     _rules(15, 41, {r_ * 16 + 7: c_, (r_ + 8) * 16 + 7: c_})
 _rules(15, 8, {57: (13, 17, 22), 59: 31})  # the bag's TM label: its blue and white
+# the place-name signs (narc 163, one style per kind of place): dark boards, white names, their frames as they are
+for f_, r_ in enumerate((
+    {1: (31, 31, 31), 2: (11, 11, 11), 4: (0, 0, 0), 5: (3, 3, 3), 8: (6, 6, 6), 9: (8, 8, 8), 10: (10, 10, 10), 11: (10, 11, 11), 12: (10, 12, 12), 13: (11, 12, 12), 14: (12, 12, 12), 15: (12, 13, 14)},
+    {1: (31, 31, 31), 2: (11, 11, 11), 4: (0, 0, 0), 5: (3, 2, 1), 6: (6, 5, 3)},
+    {1: (31, 31, 31), 2: (11, 11, 11), 4: (0, 0, 0), 5: (0, 0, 0), 6: (2, 2, 1), 7: (4, 5, 4)},
+    {1: (31, 31, 31), 2: (11, 11, 11), 9: (2, 6, 8), 10: (2, 4, 6), 11: (1, 3, 4), 12: (1, 3, 4), 13: (0, 0, 0)},
+    {1: (31, 31, 31), 2: (11, 11, 11), 9: (0, 0, 0), 10: (0, 4, 2)},
+    {1: (31, 31, 31), 2: (11, 11, 11), 5: (3, 5, 6), 6: (2, 5, 7), 7: (0, 2, 3)},
+    {1: (31, 31, 31), 2: (11, 11, 11), 6: (0, 0, 0), 7: (1, 1, 1), 8: (1, 1, 2), 9: (1, 2, 2), 10: (1, 2, 3), 11: (1, 2, 3), 12: (1, 2, 3), 14: (10, 16, 15), 15: (14, 17, 17)},
+    {1: (31, 31, 31), 2: (11, 11, 11), 6: (3, 4, 4), 7: (2, 3, 4), 8: (0, 0, 0)},
+    {1: (31, 31, 31), 2: (11, 11, 11), 4: (14, 14, 14), 6: (0, 0, 0), 7: (7, 7, 7), 8: (4, 4, 4), 9: (3, 3, 3)},
+)):
+    _rules(163, 2 * f_ + 1, r_)
+# the key items' screens. The Dowsing Machine's panel: as picture 25's field menu
+_rules(253, 3, {3: (1, 6, 3), 4: (0, 4, 2), 5: (0, 2, 1), 6: 7, 7: 5, 8: 4, 9: 3, 10: 2, 11: 1, 12: 0, 19: (1, 6, 3), 20: (0, 4, 2), 21: (0, 2, 1)})
+for f_ in (4, 5):                           # the Unown Report
+    _rules(241, f_, {3: (1, 3, 5), 4: (2, 5, 9), 5: (4, 9, 13), 6: (12, 11, 5), 7: (5, 4, 2), 8: (3, 3, 1), 9: 0})
+_rules(85, 4, {1: (3, 2, 1), 4: (10, 6, 2), 5: (8, 5, 2), 6: (6, 4, 2)})        # the Pal Pad's upper screen, as its lower one
+_rules(85, 5, {9: (25, 16, 6), 43: 13, 45: 24, 46: 28, 47: 31})
+# the VS Recorder: black, its greens turned over, white words
+# (its five colours, picked by the player: files 97 on, 112 on, 117 on - green, pink, grey, yellow, red; a dark of its own
+# colour each: the green one's brightness in that hue)
+def _rec(hue):
+    def c(v):
+        return tuple(min(31, round(v * h)) for h in hue)
+    return c
+for k_, hue_ in enumerate((None, (1, .2, .6), (.7, .7, .7), (1, .65, .1), (1, .15, .15))):
+    c_ = _rec(hue_) if hue_ else None
+    _rules(191, 97 + k_, {2: c_(3) if c_ else (0, 3, 1)})
+    _rules(191, 112 + k_, {1: c_(10) if c_ else (3, 10, 5), 2: c_(8) if c_ else (2, 8, 4), 3: c_(6) if c_ else (2, 6, 3),
+                           4: c_(5) if c_ else (1, 5, 2), 5: c_(3) if c_ else (1, 3, 1), 6: c_(2) if c_ else (0, 2, 1),
+                           7: c_(1) if c_ else (0, 1, 0), 15: 0, 17: 0, 26: c_(6) if c_ else (2, 6, 2),
+                           27: c_(9) if c_ else (3, 9, 3), 30: 30 if c_ else (22, 31, 24), 31: 31})
+    # (18 - 20 are the round icons' only: their own. 29 and 45: the buttons' words, bright and dimmed)
+    _rules(191, 117 + k_, {17: c_(3) if c_ else (1, 3, 2), 29: 31, 45: 15, 33: c_(1) if c_ else (0, 1, 1),
+                           26: c_(8) if c_ else (3, 8, 4), 27: c_(9) if c_ else (3, 9, 4),
+                           42: c_(3) if c_ else (1, 3, 1), 43: c_(4) if c_ else (1, 4, 2)})
+    _rules(191, 102 + k_, {12: c_(3) if c_ else (1, 3, 2), 13: c_(8) if c_ else (3, 8, 4), 15: 31})     # the message bar
 _rules(144, 62, {17: 31, 18: 11})           # the Town Map's place name
 _rules(244, 5, {1: (13, 14, 16)})           # Performance: the Pokemon's name is black on this strip (one row with the message box)
 _rules(82, 8, {1: 31, 2: 11, 15: 0})
@@ -188,7 +230,7 @@ DARK = {
     (110, 0): (0, 2, 3, 4, 5, 7, 9, 10), (110, 21): (2, 3, 4, 5, 7),
     (113, 0): (0,), (113, 3): (0,), (113, 7): range(4), (113, 11): (0,), (113, 23): range(8), (113, 27): range(4),
     (118, 7): (0,), (118, 10): (0,), (166, 0): (0, 2, 4, 5), (166, 5): (0, 4),
-    (171, 4): (0,), (225, 0): (0,), (225, 4): (0,), (238, 8): (0,), (239, 0): (0, 1, 2, 4),
+    (171, 4): (0,), (225, 0): (0,), (225, 4): (0,), (238, 8): (0,), (239, 0): (0, 1, 2),
     (249, 0): (0, 1), (249, 1): (0, 1), (249, 2): (0,), (249, 3): (0,), (252, 2): (0, 1, 2), (252, 6): (2,), (261, 3): (0,), (262, 0): (0,), (262, 1): (0, 1),
 }
 
@@ -592,7 +634,8 @@ def pages(loaded):
         # colours, at entries 1, 2, 5, 6, 8: the owner's picture's own (at 6 - 10) only for the moves in it
         if '72_battle_check_moves.png' in names:
             own_ = {7: 1, 9: 2, 10: 5}
-            vpatch[sg] = sorted({v & 0x0FFFFFFF | own_.get(v >> 28, v >> 28) << 28 for v in vpatch[sg]})
+            vpatch[sg] = sorted({v & 0x0FFFFFFF | own_.get(v >> 28, v >> 28) << 28 if v & 0x7FFFFF < 0x400000 else v
+                                 for v in vpatch[sg]})   # (the buttons only: not the sprites' tiles)
     ipatch = collections.defaultdict(dict)     # fingerprint -> {palette RAM index: colour} (src/rh_theme.c SetIndex)
     for sg, names in group.items():
         cols = collections.defaultdict(set)
@@ -609,6 +652,11 @@ def pages(loaded):
                     continue
                 # (Check Moves' buttons: the code's type colours, see vpatch above - the picture's fought them, a flicker)
                 if n[:3] == '72_' and i // 16 in (32 + 12, 32 + 7, 32 + 8, 32 + 10) and i % 16 in (1, 2, 5, 6, 7, 8, 9, 10):
+                    continue
+                # (the HP boxes' text, learned from the picture as plain white and grey: a row of its own that
+                # src/battle/rh_hptext.c colours, and fades with the box - these put it back to white in the middle of a
+                # level-up's flash)
+                if n[:1] in '67' and (i, c & 0x7FFF) in ((510, 0x7FFF), (498, 0x2D6B)):
                     continue
                 # (its panels behind the buttons, tools/rh/amoled/family.py 'follow': bit 29, they follow the place's
                 # background; bits 26, 27: its entry 523, 522 or 521)
