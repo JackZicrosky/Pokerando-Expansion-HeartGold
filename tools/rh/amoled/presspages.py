@@ -85,4 +85,59 @@ p['vpatch']=sorted(map(list,p['vpatch']))
 # the summary's texts sit in two buffers (another after each Pokemon, and from CHECK MOVES): the same page
 v=open('caps/id_iw1.vram2','rb').read(); p=J['71_battle_summary.png']; g=sigpy.sig(v,'vram2',False); assert g not in allsig
 c,r=sigpy.fuzzy(v,'vram2'); p.setdefault('states',[]).append(g); p.setdefault('fuzzy_more',[]).append([c]+r)
+# the Trainer Card's back: the "Sign your Trainer Card?" box (row 46, only its) black; the signature, black on white in the game and dark blue on
+# this black panel, white: rhtheme/ CardSignature
+p=J['33_trainer_card_back.png']; p['ipatch']=[e for e in p['ipatch'] if e[0]!=751]+[[751,0]]
+# the map's marker panel sliding in: the words' places are the background's (tile 2) until the sprites cover them: grey, as the four round ones' row
+v=open('caps/am_zg7.vram2','rb').read(); p=J['37m_pokegear_marker.png']; have={(e[0],e[1]) for e in p['vpatch']}
+for i in range(4096):
+    if w(v,0x10E0+0xD000+2*i)==2 and (0x0600D000+2*i+1,1) not in have: p['vpatch'].append([0x0600D000+2*i+1,1,0,5])
+p['vpatch'].sort()
+# the Pokedex's cover sliding off the list (both on screen): the list's page, the
+# cover's own tiles brought to colours that are the same in both. Row 9 of the lower screen (its layer 0): the list's black outline is the
+# white of the cover's counts (entry 15 -> 2), its white 3 the title's yellow (-> 2), its grey 12 is 6 too (-> 6), its dark grey 1
+# the cover's black panel (-> 12, 1 then black)
+from px import at
+A=J['27_pokedex_cover.png']; B=J['28_pokedex_list.png']; q=copy.deepcopy(B); q['fuzzy_more']=[]; q['states']=[]; q.pop('sig')
+def row9(cap):                                      # the tiles of row 9 in the layer's map (the whole of it, on screen or not)
+    v=open('caps/id_%s.vram2'%cap,'rb').read(); c=struct.unpack_from('<H',v,8)[0]; n=0x800*(1<<(c>>14&1))*(1<<(c>>15&1)); m=0x10E0+(c>>8&31)*0x800
+    return v,{0x06000000+(c>>2&15)*0x4000+(e&1023)*32 for e in struct.unpack_from('<%dH'%(n//2),v,m) if e>>12==9}
+def seen(cap):                                      # those on screen
+    v=open('caps/id_%s.vram2'%cap,'rb').read(); return {r[3]&~31 for y in range(0,192,4) for x in range(0,256,4) for r in [at(v,0,0,x,y)] if r and r[2]>>12==9}
+va,_=row9('s27'); vb,_=row9('zy5'); ca=seen('s27'); cb=seen('zy5'); only=ca-cb
+new=[]
+for a,h,f,t in B['vpatch']:
+    if a&~31 in cb and a<0x06010000: t={3:2,12:6,1:12}.get(t,t)
+    new.append([a,h,f,t])
+have={(e[0],e[1]) for e in new}
+new+=[[a,h,f,4 if t==1 else t] for a,h,f,t in A['vpatch'] if a>=0x06010000 and (a,h) not in have]      # (the cover's buttons: OPEN)
+have={(e[0],e[1]) for e in new}
+# (the list's own page: its white too from entry 2 of the row, 3 left to the title - closed again, the cover came back with a white one)
+print('28 to 3:',sum(e[3]==3 and e[0]&~31 in cb for e in B['vpatch']),'elsewhere',[hex(e[0]) for e in B['vpatch'] if e[3]==3 and e[0]&~31 not in cb][:5])
+B['vpatch']=[[a,h,f,2 if t==3 and a&~31 in cb else t] for a,h,f,t in B['vpatch']]; B['ipatch']=[e for e in B['ipatch'] if e[0]!=147]
+text={at(va,0,0,x,y)[3]&~31 for y in range(96,106) for x in list(range(89,112))+list(range(217,240))}-cb       # (the counts' digits: any number)
+for t0 in sorted(only|text|cb):
+    for a in range(t0,t0+32):
+        for h in (0,1):
+            for f,t in ((1,12),) if t0 in cb else ((15,2),):
+                if (a,h) not in have and (t0 in text and f==15 or (vb if t0 in cb else va)[0x10E0+a-0x06000000]>>4*h&15==f): new.append([a,h,f,t])
+q['vpatch']=sorted(new)
+ip={e[0]:e[1] for e in A['ipatch'] if e[0] in (163,533)}; ip.update({e[0]:e[1] for e in B['ipatch']}); ip.pop(147,None); ip[156]=ip[145]; ip[145]=0
+q['ipatch']=[[k,v] for k,v in ip.items()]; q['cols']={**A['cols'],**B['cols']}
+for n in ('zy0','zy1','zy6','zy7','zy2'):
+    v=open('caps/am_%s.vram2'%n,'rb').read(); g=sigpy.sig(v,'vram2',False); c,r=sigpy.fuzzy(v,'vram2')
+    if g in allsig or g in q['states'] or g==q.get('sig'): print(n,'%08x'%g,'known'); continue
+    if 'sig' not in q: q['sig']=g; q['fuzzy']=[c]+r
+    else: q['states'].append(g); q['fuzzy_more'].append([c]+r)
+J['x_27_pokedex_slide.png']=q
+# (the list's page takes over while the cover's last pixels are still on screen: the same row 9 in both)
+bg=[e for e in q['vpatch'] if e[0]<0x06010000]; k0={(e[0],e[1]) for e in bg}
+B['vpatch']=sorted(bg+[list(e) for e in B['vpatch'] if (e[0],e[1]) not in k0]); B['ipatch']=copy.deepcopy(q['ipatch'])
+# the list half drawn, coming back from an entry or the search: the list's own page (a page change there showed the game's white for 2 frames)
+B.setdefault('states',[]); B.setdefault('fuzzy_more',[])
+for n in ('zl1','zl3','zl4','zl5','zl6','zl7')+tuple('zv%d'%k for k in range(10)):
+    v=open('caps/am_%s.vram2'%n,'rb').read(); g=sigpy.sig(v,'vram2',False); c,r=sigpy.fuzzy(v,'vram2')
+    if g in allsig or g in B['states'] or g==B['sig'] or g in q['states'] or g==q['sig']: continue
+    B['states'].append(g); B['fuzzy_more'].append([c]+r)
+print('list states',len(B['states'])); print('slide page',len(text),'digit tiles',len({e[0]>>1 for e in q['vpatch']}),'words',len({e[0]>>1 for e in B['vpatch']}),len(q['vpatch']),len(q['states']),'cover-only tiles',len(only),'list',len(cb))
 if len(sys.argv)>1: json.dump(J,open('screens.json','w'))

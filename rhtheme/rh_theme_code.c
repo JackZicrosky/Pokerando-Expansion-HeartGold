@@ -979,6 +979,27 @@ static void SetIndexWaits(u32 idx, u32 c)      // (the buffers only)
             ((u16 *)sBufs[i].unfaded)[off] = ((u16 *)sBufs[i].faded)[off] = (u16)c;
 }
 
+// The game emptied the entry's whole palette (all its own colours 0) after the page came up: a screen being left, black until the
+// next one's palettes come. The page's colours stay out (the Pokedex search: its texts, then the next maps' tiles lit up on black)
+static u8 sBlkSeen;                // (the blocks that had colours of the game's since the page came up, a bit each; bits 4-7: buffers)
+static BOOL PalCleared(u32 idx)
+{
+    u32 i, k;
+    FOR_BUFS(i, idx)
+    {
+        const u16 *un = (const u16 *)sBufs[i].unfaded;
+        sBlkSeen |= 16 << (idx >> 8);
+        for (k = 1; k < sBufs[i].size / 2; k++)
+            if (un[k] != 0 && !(un[k] & IDX_MARK))
+            {
+                sBlkSeen |= 1 << (idx >> 8);
+                return FALSE;
+            }
+        return sBlkSeen >> (idx >> 8) & 1;
+    }
+    return sBlkSeen >> (4 + (idx >> 8)) & 1;       // (its buffers gone: the game has closed the screen)
+}
+
 static BOOL IdxFading(u32 idx)
 {
     u32 i, off = idx & 255;
@@ -986,6 +1007,12 @@ static BOOL IdxFading(u32 idx)
         if (off * 2 < sBufs[i].size)
             return RowFading(i, off);
     return FALSE;
+}
+
+// an entry that is black now: is that the game's own (a screen closed, a fade, colours loaded but not shown yet)? The page's colour waits
+static BOOL PalHeldBlack(u32 idx)
+{
+    return PalCleared(idx) || IdxFading(idx) || PalWaits(idx);
 }
 
 static void SetIndexKeepFade(u32 idx, u32 want, u32 old)
@@ -1867,7 +1894,8 @@ skipCopies:
         u32 c = ((vu16 *)0x05000000)[idx], want = IdxWantC(i, c);
         // (only the game's own colour - a load of it again, e.g. the HP boxes; a fade's steps written straight in
         // palette RAM are the game's to show: the battle intro's lower screen strobed)
-        if (c != want && c != GetBuf(idx, TRUE) && !PalRowFlat(idx) && (c & 0x7FFF) == (sIndexUndo[i] & 0x7FFF))
+        if (c != want && c != GetBuf(idx, TRUE) && !PalRowFlat(idx) && (c & 0x7FFF) == (sIndexUndo[i] & 0x7FFF)
+            && !(c == 0 && PalHeldBlack(idx)))
         {
 #if RH_TEST && !RH_TIMERS
             gRhScreenSig.t[11]++;               // VPROBE (RegTask: a colour loaded straight into palette RAM)
@@ -1875,7 +1903,8 @@ skipCopies:
             sIndexUndo[2 * sIndexCount + i] = c & 0x7FFF;
             ((vu16 *)0x05000000)[idx] = (u16)want;
         }
-        else if (c != want && !(c & IDX_MARK) && c == GetBuf(idx, FALSE) && c == (sIndexUndo[i] & 0x7FFF))
+        else if (c != want && !(c & IDX_MARK) && c == GetBuf(idx, FALSE) && c == (sIndexUndo[i] & 0x7FFF)
+                 && !(c == 0 && PalHeldBlack(idx)))   // (black for a fade in to come: the next screen's)
         {
             // the game loaded its palette again (its buffers and palette RAM alike: no fade under way) - here, every
             // vertical blank, not only in ThemeTask: while the game loads a screen it doesn't wait for the vertical
@@ -1901,8 +1930,33 @@ skipCopies:
     }
 }
 
+// The Trainer Card's signature (its back, sub BG3: 192 tiles of 256 colours): the game draws it in colour 1, black on white there,
+// also a blue of the pattern around the card: dark blue on this theme's black panel. Its pixels take entry 241, the page's white.
+// All of it as the page comes up, then a 16th of it a frame
+static void CardSignature(BOOL all)
+{
+    static u32 sAt;
+    vu16 *t = (vu16 *)(0x06200000 + (*(vu16 *)0x0400100E >> 2 & 15) * 0x4000 + 64);
+    u32 i = 0, n = 192 * 32;
+    if ((*(vu32 *)0x04001000 & 7) != 5)
+        return;
+    if (!all)
+    {
+        sAt = (sAt + 1) & 15;
+        i = sAt * 384;
+        n = i + 384;
+    }
+    for (; i < n; i++)
+    {
+        u32 w = t[i];
+        if (w != 0 && ((w & 0xFF) == 1 || w >> 8 == 1))
+            t[i] = (u16)(((w & 0xFF) == 1 ? 241 : w & 0xFF) | (w >> 8 == 1 ? 241 << 8 : w & 0xFF00));
+    }
+}
+
 static u32 sLastBase;       // the fingerprint before a version's colour went in (FindPage)
 static u32 sEarly;                 // (EarlyTask: the game's map buffers fingerprinted before its vertical blank copy)
+static u32 sCardSig;
 static BOOL sNewShown;              // (ThemeTaskRun put a new screen's page in)
                                    // (sEarlyOk: EarlyTask found the maps about to be copied to be the shown page's: ThemeBg patches them)
 static void ThemeTaskRun(void *task, void *data)
@@ -2027,6 +2081,7 @@ static void ThemeTaskRun(void *task, void *data)
     {
         sLastSig = sig;
         sLastCfg = sCurCfg;
+        sBlkSeen = 0;
         sSwitching = TRUE;
         sShownCfg = sCurCfg;
         for (i = 0; i < 48; i++)
@@ -2161,7 +2216,8 @@ static void ThemeTaskRun(void *task, void *data)
     RH_S1(6);
     ApplyRows();
     {
-        u32 i;
+        u32 i, blk = 4;
+        BOOL cleared = FALSE;
         for (i = 0; i < sIndexCount; i++)
         {
             // the theme writes its colours with IDX_MARK: an entry without it was loaded by the game after the screen
@@ -2169,6 +2225,13 @@ static void ThemeTaskRun(void *task, void *data)
             // the entry held before the load (e.g. the battle intro's sky under the HP boxes)
             u32 idx = sIndexUndo[sIndexCount + i] >> 16 & 1023;
             u32 c = GetIndex(idx), want = IdxWantC(i, c);
+            if (idx >> 8 != blk)
+            {
+                blk = idx >> 8;
+                cleared = PalCleared(idx);
+            }
+            if (c == 0 && cleared)
+                continue;
             if (c != want)
             {
                 if (!(c & IDX_MARK))            // (else the theme's own, of the icon's other state: IdxWantC)
@@ -2181,6 +2244,13 @@ static void ThemeTaskRun(void *task, void *data)
             // (loaded straight into palette RAM: RegTask, every vertical blank)
         }
     }
+    if (sLastSig == 0xC4275D81)                 // (33_trainer_card_back)
+    {
+        CardSignature(sCardSig == 0);
+        sCardSig = 1;
+    }
+    else
+        sCardSig = 0;
     RH_S1(7);                                   // (the rows and index patches)
     ObjCopyTiles();                             // (sprite tile copies: once a frame, in the main loop)
     RH_S1(8);
@@ -2318,6 +2388,20 @@ static void EarlyTask_(void *task, void *data)
 // and black from the very frame a message box comes (the boxes were white until the next page was there, the labels black)
 static void MartFill(void)
 {
+    static BOOL sBagBox;
+    if (*(vu16 *)0x04001008 == 0x1F10)         // (the bag: its CANCEL and the shop's "I can pay" box, both in row 11)
+    {
+        BOOL b = ((const u16 *)0x0620F800)[32 + 20] >> 12 == 11;
+        if (b != sBagBox && (PAL[689] & 0x7FFF) == 0x7FFF)
+        {
+            sBagBox = b;
+            SetIndex(703, b ? 0 : 0x7FFF);
+            for (u32 j = 0; j < sIndexCount; j++)
+                if ((sIndexUndo[sIndexCount + j] >> 16 & 1023) == 703)
+                    sIndexUndo[sIndexCount + j] = (sIndexUndo[sIndexCount + j] & 0xFFFF0000) | (b ? 0 : 0x7FFF);
+        }
+        return;
+    }
     u32 r, k, box = ((const u16 *)0x06200000 + (*(vu16 *)0x04001008 >> 8 & 31) * 0x400)[32 + 20] >> 12;
     if (*(vu16 *)0x04001008 != 0x0D00)
         return;
@@ -2363,7 +2447,7 @@ static void ThemeBg_(void *bgl, u32 phase)
         if (had != 0)
             gRhScreenSig.t[9] = l0 | *(vu16 *)0x04000006 << 16;    // VPROBE (the old patches' undo, after the maps)
 #endif
-        if (sBgPend != 0 && sCurCfg == 0x54F4A043 && !sPalMode && RHCT_UiTheme() == RH_THEME_AMOLED)
+        if (sBgPend != 0 && (sCurCfg == 0x54F4A043 || sCurCfg == 0xD0DB2015) && !sPalMode && RHCT_UiTheme() == RH_THEME_AMOLED)
             MartFill();
         if (sBgPend != 0 && sEarlyOk && !sPalMode)
             TilePatches(FALSE);         // (the maps just copied: the shown screen's tile patches on them, before they show)
@@ -3079,6 +3163,8 @@ static void ThemePltt_(u32 at, u32 size, u16 *src)
             if (un != NULL)
             {
                 u32 u = un[idx - first];
+                if (c == 0 && u == 0 && PalCleared(idx))
+                    continue;
                 want = IdxWantC(n, c);
                 // (an entry the game has black, in a row that is fading: black in the faded copy is the fade's - the
                 // battle bag's lines stood at full brightness for two frames before it faded in)
@@ -3093,7 +3179,7 @@ static void ThemePltt_(u32 at, u32 size, u16 *src)
             want = IdxWantC(n, c);
             // (or a load straight into palette RAM, no buffer: the theme's colour is there and the game loads the very
             // colour it replaced again - the field menu's buttons, all white for a frame when one was pressed)
-            if (c == want || (c & IDX_MARK)
+            if (c == want || (c & IDX_MARK) || (c == 0 && PalHeldBlack(idx))
                 || (GetBuf(idx, FALSE) != c && !(GetBuf(idx, FALSE) == want && c == (sIndexUndo[n] & 0x7FFF))))
                 continue;
             sIndexUndo[n] = idx << 16 | (c & 0x7FFF);
@@ -3137,12 +3223,12 @@ static void ThemeTask(void *task, void *data) { sLoopDone = FALSE; sLoopWait = 0
 static void RegTask(void *task, void *data)
 {
     // (every vertical blank: the game shows a message box and then loads for a few frames)
-    BOOL mart = sPgShown != 0 && sLastCfg == 0x54F4A043 && !sPalMode && RHCT_UiTheme() == RH_THEME_AMOLED;
+    BOOL mart = sPgShown != 0 && (sLastCfg == 0x54F4A043 || sLastCfg == 0xD0DB2015) && !sPalMode && RHCT_UiTheme() == RH_THEME_AMOLED;
     RH_T0();
     if (mart)
         MartFill();
     RegTask_(task, data);
-    if (mart && sPgShown != 0 && sLastCfg == 0x54F4A043)
+    if (mart && sPgShown != 0 && (sLastCfg == 0x54F4A043 || sLastCfg == 0xD0DB2015))
         MartFill();
     RH_T1(1);
 }
@@ -3177,7 +3263,7 @@ static void ThemeMap(u32 bg, const u16 *src, u32 offset, u32 size)
             OverlaysHide();
     }
     // (the Mart puts its last message box up in the middle of a picture)
-    if (bg == 4 && sPgShown != 0 && sLastCfg == 0x54F4A043 && !sPalMode)
+    if (bg == 4 && sPgShown != 0 && (sLastCfg == 0x54F4A043 || sLastCfg == 0xD0DB2015) && !sPalMode)
         MartFill();
     if (hi == 0 || sPatchVal == NULL)
         return;

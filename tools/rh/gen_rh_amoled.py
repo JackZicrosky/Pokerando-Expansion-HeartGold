@@ -118,6 +118,7 @@ _rules(238, 8, {3: (9, 21, 31), 4: (6, 18, 28), 5: (4, 14, 25), 14: (17, 28, 30)
 _rules(21, 16, {24: 4})
 # the bag's background, seen while it opens from the party menu (green, a wipe over it)
 _rules(15, 41, {r_ * 16: 0 for r_ in range(16)})
+_rules(15, 41, {r_ * 16 + 12: 3 for r_ in range(16)})     # (the line under the pockets, before its page: teal)
 # the bag's item box (picture 52, a Key Item: purple): its frame in the pocket's own colour, for every pocket
 for r_, c_ in enumerate([(27, 16, 21), (29, 16, 10), (28, 20, 7), (18, 24, 6), (6, 23, 11), (3, 21, 26), (9, 16, 30), (20, 11, 29)]):
     _rules(15, 41, {r_ * 16 + 14: c_, (r_ + 8) * 16 + 14: c_})
@@ -165,6 +166,9 @@ for k_, hue_ in enumerate((None, (1, .2, .6), (.7, .7, .7), (1, .65, .1), (1, .1
     _rules(191, 102 + k_, {12: c_(3) if c_ else (1, 3, 2), 13: c_(8) if c_ else (3, 8, 4), 15: 31})     # the message bar
 _rules(144, 62, {17: 31, 18: 11})           # the Town Map's place name
 _rules(244, 5, {1: (13, 14, 16)})           # Performance: the Pokemon's name is black on this strip (one row with the message box)
+# - signing the Trainer Card: black with dark stripes, the canvas black and the pen white (as the signature on the card), the frame's blue kept
+_rules(91, 0, {7: 0, 8: 1, 13: 3, 14: 2, 3: 3, 6: 4, 1: 6, 2: 5, 18: 0, 17: 31})
+_rules(91, 2, {7: 0, 8: 1})
 _rules(82, 8, {1: 31, 2: 11, 15: 0})
 _rules(82, 12, {1: 0, 2: 0, 3: 2, 4: 9, 5: 5})
 _rules(8, 81, {15: 3, 2: 2, 3: 4, 4: 0})      # the SAFARI BALLS / PARK BALLS box: as the owner's HP boxes (8/71)
@@ -666,7 +670,7 @@ def pages(loaded):
             for i, c in screens[n].get('ipatch', []):
                 # the trainer card (narc 49 file 0 = 512-767): what its palette already has is not patched again - the
                 # cards with stars (files 1-24) got the plain card's red lines and lost their stars
-                if n[:3] in ('32_', '33_') and 512 <= i < 768 and c & 0x7FFF == loaded[(49, 0, None)][i - 512] & 0x7FFF:
+                if n[:3] in ('32_', '33_') and 512 <= i < 736 and c & 0x7FFF == loaded[(49, 0, None)][i - 512] & 0x7FFF:
                     continue
                 # (the battle's lower screen likewise: 7 file 247 is the grass one, the other places have their own)
                 if m_[:2] in ('60', '61', '66', '67', '68') and 520 <= i < 528 \
