@@ -744,6 +744,10 @@ def pages(loaded):
     counter = {0xF800 + 2 * (32 * r + c) + 1 + 0x200000 | 1 << 23 | 11 << 24 | 2 << 28 for r in (21, 22) for c in range(10, 18)}
     font = {i: c for sc in fam for i, c in ipatch[sc['sig']].items() if 544 <= i < 560}
     for sc in fam:
+        # (the pictures' own pages too: their counter, or cells of it, had the colours the screen before had left in its row -
+        # bold on a pocket tapped in play)
+        vpatch[sc['sig']] = sorted(set(vpatch[sc['sig']]) | counter)
+        ipatch[sc['sig']] = {**font, **ipatch.get(sc['sig'], {})}
         o_ = ((sc['base'] ^ OTHER ^ (sc['sig'] * INV & 0xFFFFFFFF) ^ sc['base']) * PRIME) & 0xFFFFFFFF
         assert o_ not in ipatch
         for tbl in (per_sig, vpatch, ipatch, regs, rules, objc):
