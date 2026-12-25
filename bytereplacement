@@ -582,3 +582,7 @@ arm9 020708B0 06 E0
 # romhack: running is always possible, from the very start (owner: no setting): PlayerSaveData_CheckRunningShoes
 # (arm9 0x0205C7C8) returns TRUE (movs r0, #1; bx lr)
 arm9 0205C7C8 01 20 70 47
+
+# romhack: the battle's upper-screen sprites start at entry 8 instead of 4 (count 120): the AMOLED theme's HP box text
+# needs a free entry in front of each of the 8 box sprites of a double battle (there were 4). Nothing else changes
+0012 0226C060 08 00 00 00 78 00 00 00

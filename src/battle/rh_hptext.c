@@ -240,9 +240,8 @@ static void Rows(const u16 *idx, u32 n, u32 used)
         }
 }
 
-// the overlays' colours, from the box rows as they are now: every frame, and right after each of the game's copies of
-// its sprites' colours or its sprites (worked out in the main loop only, they were a step behind a box that flashed)
-void RH_HpColour(void)
+// the overlays' colours, from the box rows as they are now
+static void Colours(void)
 {
     if (sRow == 0)
         return;
@@ -252,6 +251,25 @@ void RH_HpColour(void)
         return;
     OBJ_PAL[sRow2 * 16 + 14] = (u16)Faded(TEXT_COLOUR, sBoxRow2);
     OBJ_PAL[sRow2 * 16 + 2] = (u16)Faded(SHADOW_COLOUR, sBoxRow2);
+}
+
+// right after each of the game's copies of its sprites' colours (worked out in the main loop only, the text was a step
+// behind a box that flashed). Only while an overlay is on the screen: the nickname screen after a catch has its own
+// colours in those rows
+void RH_HpColour(void)
+{
+    u32 s, shift = 5 + (*(vu32 *)0x04000000 >> 20 & 3);
+    if (sRow == 0 || !IsHpRow(sBoxRow))
+        return;
+    for (s = 0; s < MAX_PIECES; s++)
+    {
+        u32 j = sPut[s] - 1u;
+        if (j < 128 && (OAM[j * 4] & 0x300) != 0x200 && (OAM[j * 4 + 2] & 1023) == OVL_SLOT(s))
+        {
+            Colours();
+            return;
+        }
+    }
 }
 
 // a box now shows row r: a new one gets its overlay row at once (Rows, in the main loop, a few frames later: the first
@@ -273,7 +291,7 @@ static void BoxRow(u32 r)
         sRow2 = i;
         sBoxRow2 = r;
     }
-    RH_HpColour();
+    Colours();
 }
 
 // overlay j as far back as its box sprite (third word a2): the game puts the box behind the level-up window's layer, its
@@ -365,7 +383,10 @@ void RH_HpText(void)
     u16 idx[MAX_PIECES];
     const u8 *chr[MAX_PIECES];
     if (!(dispcnt & 0x10) || shift < 6 || (n = Boxes(shift, idx, chr, &used)) == 0)
-        return;                                               // (OBJ VRAM not 1D 64 KB: not the battle's top screen)
+    {
+        sRow = sRow2 = 0;
+        return;
+    }                                                         // (OBJ VRAM not 1D 64 KB: not the battle's top screen)
     for (k = 0; k < n; k++)
     {
         u32 a2 = OAM[idx[k] * 4 + 2];
@@ -417,7 +438,7 @@ void RH_HpText(void)
     Rows(idx, n, used);
     if (sRow == 0)
         return;
-    RH_HpColour();
+    Colours();
     Insert(shift, idx, n);
 }
 
@@ -432,7 +453,7 @@ void RH_HpOam(void)
     Rows(idx, n, used);
     if (sRow == 0)
         return;
-    RH_HpColour();
+    Colours();
     Insert(shift, idx, n);
 }
 

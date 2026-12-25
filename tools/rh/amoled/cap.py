@@ -552,8 +552,58 @@ for k in sys.argv[3:]:
         SW_ = globals().setdefault('SW_', {}); SW_[fr_] = to_
         for ad_ in a_[2:]:
             h.emu.memory.register_exec(int(ad_, 16) & ~1, sw_)
+    elif k.startswith('tbat:'):                   # tbat:T1,T2  the next talk (LockAll) runs a battle against trainer T1 (and T2: a double
+        t1_, t2_ = (int(v) for v in k[5:].split(',')); import struct as st_   # battle) instead of its script
+        la_ = h.emu.memory.unsigned.read_long(0x020FAD00 + 96 * 4) & ~1; done_ = []
+        def tb_(a_, s_):
+            if not done_:
+                done_.append(1); p_ = h.emu.memory.unsigned.read_long((h.emu.memory.register_arm9.r0 & 0xFFFFFFFF) + 8)
+                for i_, b_ in enumerate(st_.pack('<HHHBBHH', 213, t1_, t2_, 0, 0, 97, 2)): h.emu.memory.write_byte(p_ + i_, b_)
+                print('TBAT at', hex(p_), flush=True)
+            return 0
+        h.emu.memory.register_exec(la_, tb_)
+    elif k.startswith('args:'):                   # args:ADDR  every call of that function: r0-r7, lr, 6 stack words
+        def ar_(a_, s_):
+            r_ = h.emu.memory.register_arm9; sp_ = r_.r13 & 0xFFFFFFFF
+            print('ARGS', hex(a_), [hex(getattr(r_, 'r%d' % q) & 0xFFFFFFFF) for q in range(8)], 'lr', hex(r_.r14 & 0xFFFFFFFF),
+                  'st', [hex(h.emu.memory.unsigned.read_long(sp_ + 4 * q)) for q in range(12)], flush=True)
+            return 0
+        h.emu.memory.register_exec(int(k[5:], 16) & ~1, ar_)
     elif k == 'nopages':                          # test builds: the AMOLED theme without its screen pages
         PENDING_NOPAGES[0] = True; apply_nopages()
+    elif k == 'wnull':                           # writes through a NULL pointer (address 0 / its mirror, the interrupt code): who
+        wn_ = []
+        def wnf_(a_, s_):
+            r_ = h.emu.memory.register_arm9
+            if len(wn_) < 12: wn_.append(1); print('NULLW', hex(a_), s_, 'pc', hex(r_.pc), 'lr', hex(r_.lr), 'sp', hex(r_.sp & 0xFFFFFFFF), [hex(getattr(r_, 'r%d' % q) & 0xFFFFFFFF) for q in range(13)],
+                'stack', bytes(h.emu.memory.read(r_.sp & 0xFFFFFFFF, (r_.sp & 0xFFFFFFFF) + 192, 1, False)).hex(), flush=True)
+            return 0
+        for ad_ in (0x1b0, 0x44c, 0x470): h.emu.memory.register_write(ad_, wnf_, 4)
+    elif k.startswith('objw:'):                  # objw:N  N frames: writes to entries 8 and 14 of every sprite colour row (upper screen): line, value, pc
+        ow_ = []; ofr_ = [0]
+        def ow_f(a_, s_):
+            ow_.append((ofr_[0], h.emu.memory.unsigned.read_short(0x04000006), (a_ - 0x05000200) >> 5, (a_ >> 1) & 15, a_, h.emu.memory.register_arm9.pc)); return 0
+        wat_ = [0x05000200 + r_ * 32 + 2 * e_ for r_ in range(16) for e_ in (8, 14)]
+        def oa_f(a_, s_):
+            ow_.append((ofr_[0], h.emu.memory.unsigned.read_short(0x04000006), 'O%d' % ((a_ >> 3) & 127), hex(h.emu.memory.unsigned.read_short(a_ & ~7)), a_, h.emu.memory.register_arm9.lr)); return 0
+        for q_ in (0, 1, 4, 5, 22, 23): h.emu.memory.register_write(0x07000000 + q_ * 8, oa_f, 6)
+        for ad_ in wat_: h.emu.memory.register_write(ad_, ow_f, 2)
+        for fi in range(int(k[5:])):
+            ofr_[0] = fi; n0_ = len(ow_); h.run(1)
+            v_ = [h.emu.memory.unsigned.read_short(0x05000200 + r_ * 32 + 28) for r_ in range(16)]
+            v8_ = [h.emu.memory.unsigned.read_short(0x05000200 + r_ * 32 + 16) for r_ in range(16)]
+            ov_ = []
+            for q_ in range(128):
+                o_ = [h.emu.memory.unsigned.read_short(0x07000000 + q_ * 8 + 2 * z_) for z_ in range(3)]
+                if (o_[0] & 0x300) != 0x200 and (o_[0] & 255) != 192 and o_[1] >> 14 == 3: ov_.append((q_, hex(o_[2] & 1023), o_[2] >> 12))
+            print('OBJW', fi, [(l_, r_, e_, hex(p_)) for (_f, l_, r_, e_, a_, p_) in ow_[n0_:] if r_ in (0, 1, 14, 15) or type(r_) is str][:60], '14:', [hex(x_) for x_ in v_], '8:', [hex(x_) for x_ in v8_], 'spr', ov_)
+        for ad_ in wat_: h.emu.memory.register_write(ad_, None, 2)
+    elif k.startswith('reccol:'):                # reccol:N  the VS Recorder's colour (0-4): written wherever the recorder looks it up
+        rc_ = int(k[7:])
+        def recf_(a_, s_):
+            h.emu.memory.unsigned[h.emu.memory.register_arm9.r0 + 0x5c] = rc_
+            return 0
+        for ad_ in (0x222dac0, 0x222daf0): h.emu.memory.register_exec(ad_, recf_)
     elif k.startswith('poke:'):                   # poke:ADDR,HEXBYTES  write bytes into memory (test setups)
         a, _, hx = k[5:].partition(',')
         for i, v in enumerate(bytes.fromhex(hx)):

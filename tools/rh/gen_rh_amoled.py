@@ -47,6 +47,7 @@ NOFILL |= {(7, f) for f in list(range(290, 349)) + [355, 357, 359, 361]} | {(49,
 # picture shows the boy's, 5) and the sprites on it (7); the faces of its back (28)
 ARTROWS = {(49, f): {4, 5, 7} for f in range(25)}
 ARTROWS[49, 28] = {8, 9, 10, 11}
+ARTROWS[68, 35] = set(range(16))     # the Pokedex's type labels
 # palettes laid out like one the owner coloured: the same original colour gets the same colour; other colours follow the
 # owner's change there (black / grey / white: the same; kept: kept; else the same change of lightness): the trainer
 # cards with stars (49: 1-24, like the card without, 0), the second battle screen palette (7: 349, like 246)
@@ -91,6 +92,16 @@ _rules(152, 0, {7: 31, 23: 31})
 #   (picture 72), the strip below as there; the red FORGET / CANCEL button as the owner's blue CANCEL (picture 61)
 _rules(71, 23, {8 * 16 + e_: c_ for e_, c_ in {10: (10, 5, 15), 9: (8, 5, 13), 11: (8, 5, 12), 1: 9, 8: 3, 5: 1}.items()})
 _rules(71, 23, {10 * 16 + e_: c_ for e_, c_ in {12: (10, 3, 2), 14: (8, 3, 3), 13: (7, 3, 3), 15: (5, 3, 3)}.items()})
+# - the battle party (the same file): the female sign, the red HP bar, a fainted Pokemon's panel (its lower half was brown
+#   where the owner's green ones are as the game has them) and the yellow one's in the game's colours
+_rules(71, 23, {9 * 16 + 5: (31, 15, 12), 9 * 16 + 12: (31, 14, 16), 13 * 16 + 3: (31, 14, 16), 13 * 16 + 9: (31, 18, 23),
+                2 * 16 + 7: (22, 9, 0), 2 * 16 + 13: (28, 16, 1), 16 + 13: (22, 21, 1)})
+# - the Pokedex page of a Pokemon just caught: its title, arrow and Poke Ball white, as on the owner's INFO page (picture 28)
+_rules(68, 18, {2 * 16 + 2: 31, 7 * 16 + 15: 31, 7 * 16 + 1: 5})
+_rules(68, 32, {15: 31})
+# - the evolution screen's lower half: the ball's top dark red as on the battle's (it stayed pale pink), the two lines at
+#   the bars dark (they stayed white)
+_rules(239, 15, {15: (19, 8, 8), 8: (11, 6, 6), 12: 5})
 # - the pop-up menus (Call / Sort / Quit): dark, as the YES / NO buttons
 _rules(165, 0, {3: 3, 14: 7, 13: 0, 11: 4, 12: 5})
 # - the big choice menus (Yes / No, the PC): the greens and frames of the owner's Mart menu (picture 53)
