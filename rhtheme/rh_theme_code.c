@@ -705,8 +705,10 @@ static void TilePatches(BOOL undo)
         // (in a battle's lower map: the whole cell must match, its unchanged digits too, for that cell alone - a pressed
         // button's cells share a digit with the idle one's, they were sent to other tiles: strips beside SHIFT)
         m = PM(k[i]) & NibSame(f[i], t[i]);
-        BOOL cell = a >= 0x100000 && a < 0x104000 && ((const u32 *)0x023C4000)[0] == 0x54504852
-                    && ((const u32 *)0x023C4000)[1] == 0x31545854;
+        // (and in the party menu's: the corner cell where SUMMARY meets the first card)
+        BOOL cell = (a >= 0x100000 && a < 0x104000 && ((const u32 *)0x023C4000)[0] == 0x54504852
+                     && ((const u32 *)0x023C4000)[1] == 0x31545854)
+                    || (a >> 10 == 0x1F && sCurCfg == 0x70F5C34A);
         if (!cell && (m & ~NibSame(w, f[i])))
             skip = a + 256;
         if (a < skip)
@@ -1642,7 +1644,8 @@ static void ShowScreen(u32 sig)
         u32 idx = sIndexUndo[sIndexCount + i] >> 16 & 1023;
         // (a row the game holds black - its faded copy all 0 but entry 1, which may cycle - waits for the fade in:
         // the battle intro's lower screen showed before it)
-        if (FadedRowBlack(idx) || ((GetIndex(idx) & 0x7FFF) == 0 && IdxFading(idx)))
+        // (and any row a fade is under way on: the Pokedex's search screen flashed at full brightness for a frame)
+        if (FadedRowBlack(idx) || IdxFading(idx))
             SetIndexKeepFade(idx, IdxWantC(i, GetIndex(idx)), GetIndex(idx));
         else if (PalWaits(idx))
             SetIndexWaits(idx, IdxWantC(i, GetIndex(idx)));
@@ -1957,7 +1960,8 @@ static void ThemeTaskRun(void *task, void *data)
         if (sPressed && ((v = FuzzyFind(sig)) == 0 || !sFzAll || v == sLastSig))
             sig = sLastSig;
         else if (sEarly && sMenuComes != 0x300 && FindPage(sig) == 0
-                 && !(((const u32 *)0x023C4000)[0] == 0x54504852 && ((const u32 *)0x023C4000)[1] == 0x31545854
+                 && !(((((const u32 *)0x023C4000)[0] == 0x54504852 && ((const u32 *)0x023C4000)[1] == 0x31545854)
+                       || sCurCfg == 0x70F5C34A)    // (and the party: a menu with moves, Surf)
                       && FuzzyFind(sig) != 0 && sFzGood)    // (a battle's screen with other texts: the summary's labels were white for two frames)
                  && (sOvLeave = TRUE))       // (EarlyTask: a learned screen's exact fingerprint only - the rest
             return;                             // in ThemeTask, as before: Check Moves came up with the wrong page)
@@ -2423,6 +2427,17 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
             for (q = 0; q < 32; q += 4)
                 if ((d[i] >> q & 15) == 1)
                     d[i] ^= 13u << q;
+        return;
+    }
+    if (narcId == 162 && fileId == 1 && data != NULL && fileSize >= 0x30 + 178 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        // (the summary's Switch button: its edges share entry 7 with the white frames of the owner's page: 6, its face's)
+        u32 i, q, *d = (u32 *)(data + 0x30);
+        for (i = 174 * 8; i < 178 * 8; i++)
+            for (q = 0; q < 32; q += 4)
+                if ((d[i] >> q & 15) == 7)
+                    d[i] ^= 1u << q;
         return;
     }
     if (narcId == 152 && fileId == 1 && data != NULL && fileSize >= 0x30 + 60 * 32 && *(u32 *)data == 0x4E434752

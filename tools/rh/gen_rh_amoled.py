@@ -113,6 +113,10 @@ _rules(266, 1, {1: 24, 8: 10})              # Voltorb Flip: the coin counters' d
 _rules(266, 0, {2: (1, 6, 4), 3: (2, 7, 5), 5: 9})
 # choosing the first Pokemon: its two message boxes have text colours and a frame of their own
 _rules(238, 8, {3: (9, 21, 31), 4: (6, 18, 28), 5: (4, 14, 25), 14: (17, 28, 30), 15: 31})     # the number pad's keys: their blue, white numbers
+# the party's empty places while two Pokemon switch: dark as its background (they stayed teal)
+_rules(21, 16, {24: 4})
+# the bag's background, seen while it opens from the party menu (green, a wipe over it)
+_rules(15, 41, {r_ * 16: 0 for r_ in range(16)})
 # the bag's item box (picture 52, a Key Item: purple): its frame in the pocket's own colour, for every pocket
 for r_, c_ in enumerate([(27, 16, 21), (29, 16, 10), (28, 20, 7), (18, 24, 6), (6, 23, 11), (3, 21, 26), (9, 16, 30), (20, 11, 29)]):
     _rules(15, 41, {r_ * 16 + 14: c_, (r_ + 8) * 16 + 14: c_})

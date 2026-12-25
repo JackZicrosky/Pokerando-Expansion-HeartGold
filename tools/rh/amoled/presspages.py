@@ -32,6 +32,24 @@ for n in ('id_cid18','id_cid28'):
     v=open('caps/%s.vram2'%n,'rb').read(); c,r=sigpy.fuzzy(v,'vram2'); p['fuzzy_more'].append([c]+r); p['states'].append(sigpy.sig(v,'vram2',False))
 for n in ('id_pl2','id_pl3','id_pl4','id_pl5','id_pl6'):      # (the battle's Pokemon list with 2 - 6: the picture has one)
     v=open('caps/%s.vram2'%n,'rb').read(); c,r=sigpy.fuzzy(v,'vram2'); J['64_battle_party.png'].setdefault('fuzzy_more',[]).append([c]+r)
+# the party with 2 - 6 Pokemon; and its menu: a page without what the picture has for the second card's empty place (its colour
+# row, a corner cell); the picked card's colours are the game's own. The game's veil over the party: never (the picture has none)
+for n in '23456':
+    v=open('caps/id_qp%sl.vram2'%n,'rb').read(); c,r=sigpy.fuzzy(v,'vram2'); J['39_party.png'].setdefault('fuzzy_more',[]).append([c]+r)
+J['39_party.png']['regs']=[[0x50,0]]
+# (a move used from the menu, Surf: its blue name light on the dark button - entries 9, 10; the picture's pixels sent to 9 as a spare
+# black go to entry 2, the same black)
+p=J['40_party_menu.png']; d=dict(map(tuple,p['ipatch'])); assert d[34]==0==d[41] and 42 not in d
+p['ipatch']=[e for e in p['ipatch'] if e[0]!=41]+[[41,12|18<<5|31<<10],[42,3|5<<5|10<<10]]
+p['vpatch']=[[a_,k_,f_,2 if (f_,t_)==(4,9) else t_] for a_,k_,f_,t_ in p['vpatch']]
+q=copy.deepcopy(J['40_party_menu.png']); q['states']=[]; q['fuzzy_more']=[]
+q['ipatch']=[e for e in q['ipatch'] if not 48<=e[0]<80]
+q['vpatch']=[e for e in q['vpatch'] if e[0]&0xFFFFFF<0x7D00]
+for n in '65432':
+    v=open('caps/id_qp%sm.vram2'%n,'rb').read(); c,r=sigpy.fuzzy(v,'vram2')
+    if n=='6': q['sig']=sigpy.sig(v,'vram2',False); q['fuzzy']=[c]+r; assert q['sig'] not in allsig
+    else: q['fuzzy_more'].append([c]+r); q['states'].append(sigpy.sig(v,'vram2',False))
+J['x_40_party_menu_more.png']=q
 for n in ('id_cid14','id_cid24'):      # (the menu itself with one or two moves: else it is more like the pressed one)
     v=open('caps/%s.vram2'%n,'rb').read(); c,r=sigpy.fuzzy(v,'vram2'); J['61_battle_moves.png'].setdefault('fuzzy_more',[]).append([c]+r); J['61_battle_moves.png'].setdefault('states',[]).append(sigpy.sig(v,'vram2',False))
 v=open('caps/id_cid48.vram2','rb').read(); q=copy.deepcopy(p); g=sigpy.sig(v,'vram2',False); assert g not in allsig,allsig.get(g)

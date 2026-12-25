@@ -328,6 +328,15 @@ void RH_EngineBTogglePlanes(u32 planes, u32 on)
         sBlob->layerOff();
 }
 
+// The party menu's veil (arm9 0x0207CB7C): the lower screen brightened behind the menu of a Pokemon. The owner's picture has
+// none (its page takes it off in every vertical blank; the bottom of the picture still had it for a frame: set mid-picture)
+void RH_PartyMenuVeil(void)
+{
+    if (RHCT_UiTheme() == RH_THEME_AMOLED)
+        return;
+    ((void (*)(u32, u32, u32))0x020CF178)(0x04000050, 30, 8);
+}
+
 // The SDK's palette loaders (GX_LoadBGPltt 0x020CFC6C, GXS_LoadBGPltt 0x020CFCC0, GX_LoadOBJPltt 0x020CFD18,
 // GXS_LoadOBJPltt 0x020CFD70, armhooks): the copy here, then the AMOLED theme's colour rules right after it - a
 // colour the game writes every frame (Oak's boy / girl cards: the unselected card's frame) and the theme's rule for it

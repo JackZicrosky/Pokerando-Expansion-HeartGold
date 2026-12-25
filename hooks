@@ -689,6 +689,7 @@ arm9 RH_ReadWholeNarcMemberByIdPair 02007508 3
 arm9 RH_RegisterMainOverlay 02000EF4 2
 arm9 RH_RunTextPrinter 020202EC 2
 arm9 RH_EngineBTogglePlanes 02022CC8 2
+arm9 RH_PartyMenuVeil 0207CB7C 0
 
 # romhack: vanilla script command 490 (a no-op) becomes the romhack's script command (src/field/rh_items.c)
 arm9 ScrCmd_RhSpecial 0204EE20 1
