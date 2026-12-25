@@ -167,4 +167,7 @@ for n,q in J.items():
 q=J['26_field_menu_cursor.png']; r=q['rules'][0]; assert r[:4]==[3,127,2,19118] and len(q['rules'])==1
 q['rules']+=[[3,127,2,0x842,list(r[4]),r[5]],[3,127,2,0x4a3c,[0x6fb9,0x5f52,0x46cb,0x2a25,0x7fff],1<<3|1<<4|1<<5|1<<8|1<<15]]
 q['ipatch']+=[[517,0x2203]]+[[915+i,c] for i,c in enumerate((0x3b23,0x2ea3,0x2203,0x77bc,0x737a,0x6b38,0x62f5,0x5ab3,0x5270,0x4e2e))]
+# Check Moves with four moves: its own entry (alias: the page without its colours) gave the buttons red outlines when it was the first
+# screen opened from the party; without it the page is found as every other state of the screen is (FuzzyFind), colours and all
+J['72_battle_check_moves.png'].pop('alias',None)
 if len(sys.argv)>1: json.dump(J,open('screens.json','w'))
