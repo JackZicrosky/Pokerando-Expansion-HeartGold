@@ -176,6 +176,10 @@ for n,b in json.load(open('bagpages.json')).items():
     if [0x62001e0,0,10,2] not in q['vpatch']: q['vpatch'].append([0x62001e0,0,10,2])      # (the item panels' first corner pixel, 51)
     if any(e[0]==0x6200640 or 0x6200640<=e[0]<0x6200660 for e in b['vpatch']): q['frame']='51_bag_key_items.png'
 # the save prompt: the line over its hint bar grey as in the owner's 34 (the bar's file comes with 26's dark one)
+# the bag's page arrows (no picture has them): the outline of the battle bag's arrows in picture 63 - thin, grey, closed, black inside it
+ARROW=[[106957236, 1, 15, 2], [106957237, 0, 15, 2], [106957237, 1, 15, 2], [106957238, 0, 15, 2], [106957238, 1, 15, 2], [106957211, 1, 15, 2], [106957240, 0, 15, 2], [106957243, 0, 15, 2], [106957214, 1, 15, 2], [106957215, 0, 15, 2], [106957247, 0, 15, 2], [106957313, 1, 15, 2], [106957314, 0, 15, 2], [106957347, 0, 15, 2], [106957316, 1, 15, 2], [106957317, 0, 15, 2], [106957351, 0, 15, 2], [106957291, 1, 15, 2], [106957320, 0, 15, 2], [106957355, 0, 15, 2], [106957294, 1, 15, 2], [106957295, 0, 15, 2], [106957359, 0, 15, 2], [106957297, 1, 15, 2], [106957298, 0, 15, 2], [106957363, 0, 15, 2], [106957301, 0, 15, 2], [106957367, 0, 15, 2], [106957304, 1, 15, 2], [106957371, 0, 15, 2], [106957308, 1, 15, 2], [106957375, 0, 15, 2], [106957408, 1, 15, 2], [106957475, 0, 15, 2], [106957412, 1, 15, 2], [106957479, 0, 15, 2], [106957483, 0, 15, 2], [106957487, 0, 15, 2], [106957491, 0, 15, 2], [106957495, 0, 15, 2], [106957499, 0, 15, 2], [106957503, 0, 15, 2], [106957603, 0, 15, 2], [106957607, 0, 15, 2]]
+for n in J:
+    if n[:2] in ('44','45','46','47','48','49','50','51') and '_bag_' in n: J[n]['vpatch']=[e for e in J[n]['vpatch'] if e not in ARROW]+ARROW
 setp('34_save_prompt.png',{225:0x2d6b})
 # its message box: every cell's text as the owner's, not only the cells picture 34 has letters in ("a saved file." came out bold)
 q=J['34_save_prompt.png']; h={(e[0],e[1]) for e in q['vpatch']}
