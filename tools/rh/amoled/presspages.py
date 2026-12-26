@@ -188,6 +188,10 @@ setp('34_save_prompt.png',{225:0x2d6b})
 # layouts the page is known by (movefz.json, movefz.py: the chosen item in each place) - unknown ones had CANCEL's text black
 q=J['52c_bag_move.png']; q['vpatch']=[e for e in q['vpatch'] if e not in ARROW]+ARROW; setp('52c_bag_move.png',{923:0x000e,517:0x0421})
 q['fuzzy_more']=json.load(open('movefz.json'))
+# the battle bag's lists and items: a palette row of buttons per kind (rows 8-11, the same in the game): the pictures show
+# HP/PP, the others had the game's cream edges
+for n in ('63_battle_bag_items.png','70_battle_item_use.png'):
+    setp(n,{i+16*k:c for i,c in J[n]['ipatch'] if 641<=i<656 for k in (1,2,3)})
 # its message box: every cell's text as the owner's, not only the cells picture 34 has letters in ("a saved file." came out bold)
 q=J['34_save_prompt.png']; h={(e[0],e[1]) for e in q['vpatch']}
 q['vpatch']+=[[a,1,4,2] for r in range(19,23) for c in range(2,29) for a in [0x6207000+2*(32*r+c)+1] if (a,1) not in h]
