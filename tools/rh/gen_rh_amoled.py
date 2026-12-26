@@ -125,6 +125,9 @@ for r_, c_ in enumerate([(27, 16, 21), (29, 16, 10), (28, 20, 7), (18, 24, 6), (
 # (and the lines around it: the pocket's darker shade in entry 7, unused - its page links entry 6 to it, sellpage.py)
 for r_, c_ in enumerate([(23, 10, 15), (27, 12, 5), (23, 14, 1), (14, 18, 3), (3, 16, 6), (4, 16, 18), (4, 11, 25), (15, 7, 24)]):
     _rules(15, 41, {r_ * 16 + 7: c_, (r_ + 8) * 16 + 7: c_})
+# (and the line inside each: the pocket's own shade, as Key Items' in the picture; the pockets' lists set theirs dark)
+for r_, c_ in enumerate([(25, 13, 18), (28, 14, 7), (25, 17, 4), (16, 21, 4), (4, 20, 9), (3, 18, 22), (6, 14, 28), (18, 9, 27)]):
+    _rules(15, 41, {r_ * 16 + 5: c_, (r_ + 8) * 16 + 5: c_})
 _rules(15, 8, {57: (13, 17, 22), 59: 31})  # the bag's TM label: its blue and white
 # the place-name signs (narc 163, one style per kind of place): dark boards, white names, their frames as they are
 for f_, r_ in enumerate((

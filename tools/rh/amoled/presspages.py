@@ -184,6 +184,10 @@ MARROW=[[a+(116-74)*32,h,f,t] for a,h,f,t in ARROW]                             
 for n in ('54_mart_buy_list.png','54b_mart_poor.png'):
     J[n]['vpatch']=[e for e in J[n]['vpatch'] if e not in MARROW]+MARROW; setp(n,{879:0})
 setp('34_save_prompt.png',{225:0x2d6b})
+# the bag's Move mode (no picture): the arrows' outline, the red frame's corner pixels red (they were purple: gaps), and the
+# layouts the page is known by (movefz.json, movefz.py: the chosen item in each place) - unknown ones had CANCEL's text black
+q=J['52c_bag_move.png']; q['vpatch']=[e for e in q['vpatch'] if e not in ARROW]+ARROW; setp('52c_bag_move.png',{923:0x000e,517:0x0421})
+q['fuzzy_more']=json.load(open('movefz.json'))
 # its message box: every cell's text as the owner's, not only the cells picture 34 has letters in ("a saved file." came out bold)
 q=J['34_save_prompt.png']; h={(e[0],e[1]) for e in q['vpatch']}
 q['vpatch']+=[[a,1,4,2] for r in range(19,23) for c in range(2,29) for a in [0x6207000+2*(32*r+c)+1] if (a,1) not in h]
