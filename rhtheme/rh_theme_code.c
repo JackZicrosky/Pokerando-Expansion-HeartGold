@@ -2589,6 +2589,23 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
         ButtonLetter((u32 *)(data + 0x30));
         return;
     }
+    if (narcId == 77 && fileId == 2 && data != NULL && fileSize >= 0x30 + 272 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        // (the battle bag's buttons while pressed, two steps: the thin frame has entry 14, also a shade of the other buttons'
+        // faces: 9; the ring around it 4, the grey of the other buttons' corners: 6, black - the owner's 69)
+        static const struct { u16 tile, n; } at[] = { { 6, 8 }, { 38, 1 }, { 42, 1 }, { 70, 1 }, { 74, 1 }, { 102, 1 }, { 106, 1 }, { 134, 8 }, { 158, 2 }, { 176, 5 }, { 183, 1 }, { 269, 3 } };
+        u32 i, w, q, v;
+        for (i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+            for (w = 0; w < at[i].n * 8u; w++)
+            {
+                u32 *d = (u32 *)(data + 0x30) + at[i].tile * 8 + w;
+                for (q = 0; q < 32; q += 4)
+                    if ((v = *d >> q & 15) == 14 || v == 4)
+                        *d ^= (v == 14 ? 14u ^ 9 : 4u ^ 6) << q;
+            }
+        return;
+    }
     if (narcId == 165 && fileId == 1 && data != NULL && fileSize >= 0x30 + 27 * 32 && *(u32 *)data == 0x4E434752
         && RHCT_UiTheme() == RH_THEME_AMOLED)
     {

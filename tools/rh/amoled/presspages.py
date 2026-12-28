@@ -206,13 +206,13 @@ for g,l in zip('23456','bcdef'):
         if n[:2]!='38': setp(n,{514:0x1ce7})
         if g=='2': setp(n,{731:0x1ce7,734:0x18c6})
         if n[:2]=='37': setp(n,{{'2':520,'3':520,'4':519,'5':522,'6':522}[g]:0x18c6})      # (the round boxes' rim, as skin 1's 520)
-# the battle bag's buttons while pressed: the thin frame is entry 14 of the pressed tiles (two steps), also a shade of the other
-# buttons' faces: entry 9 instead (no button shows it), yellow as in the owner's 69, the blue back button's blue
-for n in ('63_battle_bag_items.png','70_battle_item_use.png'):
-    q=J[n]; F=json.load(open('pressframe.json')); q['vpatch']=[e for e in q['vpatch'] if e not in F]+F
-    setp(n,{**{512+16*r+9:C5(30,22,0) for r in (8,9,10,11)},**{512+16*r+9:C5(7,18,28) for r in (2,3)}})
-# (the item list's entry 4 is the grey of the other buttons' corners: the pressed ones' ring black, 69 again)
-q=J['63_battle_bag_items.png']; F=json.load(open('pressring.json')); q['vpatch']=[e for e in q['vpatch'] if e not in F]+F
+# the battle bag's buttons while pressed (two steps of tiles): their thin frame has entry 9 and their ring 6 from the moment the game
+# loads that art (rh_theme_code.c ThemePalette, narc 77 file 2) - as patches of three screens they made the changes between them a frame
+# late. So none here; the frame yellow as in the owner's 69, the blue back button's blue; the pocket list's rims back on entry 4
+PT={(q[0]-0x6200000)//32 for q in json.load(open('pressframe.json'))}
+for n in ('62_battle_bag.png','63_battle_bag_items.png','70_battle_item_use.png'):
+    q=J[n]; q['vpatch']=[e for e in q['vpatch'] if not(0x6200000<=e[0]<0x6204000 and ((e[0]-0x6200000)//32 in PT or (n[:2]=='62' and e[2:]==[4,9])))]
+    setp(n,{**({512+16*r+9:C5(30,22,0) for r in (8,9,10,11)} if n[:2]!='62' else {516:C5(5,5,5),521:C5(30,22,0)}),**{512+16*r+9:C5(7,18,28) for r in (2,3)}})
 # the phone of skins 1 and 2 is one layout, so one page (36): its upper box's two colours are other parts in skin 2 (the box came
 # out grey); the skins' own palette files have them
 J['36_pokegear_phone.png']['ipatch']=[e for e in J['36_pokegear_phone.png']['ipatch'] if e[0] not in (513,514)]
