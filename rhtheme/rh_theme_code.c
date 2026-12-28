@@ -1114,6 +1114,17 @@ static BOOL FadedRowBlack(u32 idx)
     return FALSE;
 }
 
+#define GF_ExpHeap_FndGetTotalFreeSize ((u32 (*)(u32))(0x0201ABEC | 1))
+// what no page can do without, the screen list and the open file: from the 20 KB kept for the game if need be (it was measured to
+// need under 100 bytes there). 64 bytes short of them, a battle's first screens left the whole theme without its pages
+static void *NeedAlloc(u32 size)
+{
+    void *p = SafeAlloc(size);
+    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x2000)
+        p = Heap_AllocAtEnd(0, size);
+    return p;
+}
+
 static u32 *sSigs;         // the file's screen list (fingerprint, offset) pairs, read once (system heap)
 static u32 sSigCount, sRowsAt, sFuzzyAt;
 
@@ -1130,7 +1141,7 @@ static u32 FindPage(u32 sig)
             return 0;
         if (FS_ReadFile(file, hdr, 16) == 16 && hdr[0] == PG_MAGIC && hdr[1] != 0)
         {
-            sSigs = SafeAlloc(hdr[1] * 8);
+            sSigs = NeedAlloc(hdr[1] * 8);
             if (sSigs == NULL)
             {
                 FS_CloseFile(file);
@@ -1167,7 +1178,7 @@ static u32 *PgFile(void)
 {
     if (sPgFile == NULL)                       // (opened once, kept open: opening by path costs a directory search,
     {                                          // and a new screen's colours should be in before the frame is drawn)
-        if ((sPgFile = SafeAlloc(FSFILE_SIZE)) == NULL)
+        if ((sPgFile = NeedAlloc(FSFILE_SIZE)) == NULL)
             return NULL;
         FS_InitFile(sPgFile);
         if (!FS_OpenFile(sPgFile, "data/rh_amoled_pages.bin"))
@@ -1189,7 +1200,6 @@ static u32 *PgFile(void)
 #define FZ_CACHE 16                // results kept: a screen's animated maps give fingerprints that come back
 static u32 sFzSig[FZ_CACHE], sFzRes[FZ_CACHE], sFzNext;
 static u8 *sFzTable;
-#define GF_ExpHeap_FndGetTotalFreeSize ((u32 (*)(u32))(0x0201ABEC | 1))
 #define FZ_CFGS 40
 struct FzDir { u32 cfg; u16 at, n; };           // (a layer setup of learned screens: its entries in the file)
 static struct FzDir sFzDir[FZ_CFGS];
@@ -1477,9 +1487,9 @@ static void *PageAlloc(u32 size)
         PgCacheDrop();
         p = SafeAlloc(size);
     }
-    // (last: 8 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
+    // (last: 6 of the 20 KB kept for the game, which itself was measured to need under 100 bytes there - a page's part
     // that finds no room is left out, Oak's Touch label lost its box by some 100 bytes)
-    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x2000
+    if (p == NULL && GF_ExpHeap_FndGetTotalFreeSize(0) + sPgTemp + sOldBytes >= size + 0x1800
         && GF_ExpHeap_FndGetTotalFreeSize(0) >= size + 0x1000)
         p = Heap_AllocAtEnd(0, size);
     if (p == NULL && sFzTable != NULL)
