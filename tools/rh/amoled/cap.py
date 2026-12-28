@@ -238,6 +238,25 @@ for k in sys.argv[3:]:
                     n += 1
             i = ram.find(pat, i + 1)
         print('setmon patched', n)
+    elif k.startswith('fillbag'):                # fillbag[:QTY]  every RAM copy of the bag: many items in every pocket (found by
+        import struct                             # the Potion x1 and the distance to the key items, whichever sizes the build has)
+        qty = int(k[8:] or 12); ram = party_ram(); n = 0
+        NI, NK, NT, NM, NMED, NB, NBL, NBT = (245, 92, 101, 12, 40, 64, 26, 30)      # (constants/item.h ITEM_POCKET_EXPANSION)
+        size = [NI, NK, NT, NM, NMED, NB, NBL, NBT]; off = [4 * sum(size[:j]) for j in range(8)]
+        fill = [[*range(68, 78), 78, 79, 80, 81, 82, 83, 84, 85, *range(213, 235)], None, [*range(328, 368)], [*range(137, 149)],
+                [*range(17, 52)], [*range(149, 189)], [*range(1, 17)], [*range(55, 65)]]
+        want = struct.pack('<4H', 17, 1, 0, 0); i = ram.find(want)
+        while i >= 0:
+            b = i - off[4]
+            key = struct.unpack_from('<HH', ram, b + off[1]) if b >= 0 else (0, 0)
+            if i % 4 == 0 and key[0] >= 400 and key[1] == 1 and not any(ram[b:b + 8]):
+                for j, ids in enumerate(fill):
+                    for x, it in enumerate((ids or [])[:size[j]]):
+                        q = 1 if j == 2 else (999 if x == 1 else qty if x % 3 else 1)
+                        for z, by in enumerate(struct.pack('<HH', it, q)): h.emu.memory.write_byte(0x02000000 + b + off[j] + 4 * x + z, by)
+                n += 1
+            i = ram.find(want, i + 1)
+        print('fillbag patched', n, 'copies')
     elif k.startswith('setnature:'):             # setnature:N  every RAM party copy: the first Pokemon gets nature N
         import struct                             # (personality % 25): a personality with the same gender byte, ability
         want = int(k[10:])                        # bit and block order, not shiny; the battle stats re-encrypted with it
@@ -703,6 +722,28 @@ for k in sys.argv[3:]:
             h.run(1)
             hist[h.emu.memory.register_arm9.pc >> 6 << 6] += 1
         print('pcs', ' '.join('%x:%d' % kv for kv in hist.most_common(25)))
+    elif k.startswith('trail:'):                  # trail:ADDR,SIZE[,N]  logs the last N (400) instructions run in the range; 'trailp' prints them
+        import collections as _c2
+        q_ = k[6:].split(','); trail_ = _c2.deque(maxlen=int(q_[2]) if len(q_) > 2 else 400)
+        def tl_(ad_, s_):
+            r_ = h.emu.memory.register_arm9
+            trail_.append((ad_ & 0xFFFFFFFF, r_.sp & 0xFFFFFFFF, r_.r0 & 0xFFFFFFFF, r_.r1 & 0xFFFFFFFF, r_.r2 & 0xFFFFFFFF, r_.r3 & 0xFFFFFFFF, r_.r4 & 0xFFFFFFFF, r_.r5 & 0xFFFFFFFF)); return 0
+        h.emu.memory.register_exec(int(q_[0], 16), tl_, int(q_[1], 16))
+    elif k == 'trailp':
+        for t_ in trail_: print('sym trail', ' '.join('%x' % v_ for v_ in t_))
+    elif k.startswith('heaps:'):                 # heaps:3,25  free bytes (total, largest block) of the game's heaps with these (hex) ids
+        rl_ = h.emu.memory.unsigned.read_long; rb_ = h.emu.memory.unsigned.read_byte
+        inf_ = rl_(0x0201A9C0) & 0xFFFFFFFF; hs_ = rl_(inf_) & 0xFFFFFFFF; ix_ = rl_(inf_ + 0x10) & 0xFFFFFFFF
+        for id_ in k[6:].split(','):
+            hd_ = rl_(hs_ + 4 * rb_(ix_ + int(id_, 16))) & 0xFFFFFFFF; L_ = []; p_ = 0
+            if 0x02000000 <= hd_ < 0x02400000:
+                p_ = rl_(hd_ + 0x24) & 0xFFFFFFFF
+                while 0x02000000 <= p_ < 0x02400000 and len(L_) < 500: L_.append(rl_(p_ + 4)); p_ = rl_(p_ + 12) & 0xFFFFFFFF
+            print('sym heap', id_, hex(hd_), 'free', sum(L_), 'largest', max(L_ or [0]), 'blocks', len(L_))
+    elif k == 'regs':                             # regs  the ARM9's registers and the return addresses on its stack
+        r_ = h.emu.memory.register_arm9; rl_ = h.emu.memory.unsigned.read_long; sp_ = r_.sp & 0xFFFFFFFF
+        print('sym regs pc %x lr %x sp %x' % (r_.pc & 0xFFFFFFFF, r_.lr & 0xFFFFFFFF, sp_), [hex(getattr(r_, 'r%d' % q_) & 0xFFFFFFFF) for q_ in range(12)])
+        print('sym stack', ' '.join('%x' % v_ for v_ in (rl_(sp_ + 4 * q_) for q_ in range(120)) if 0x01FF8000 <= v_ < 0x023E0000))
     elif k.startswith('dbg:'):                    # dbg:N  test builds: switch parts of the AMOLED theme off (gRhScreenSig.dbg)
         PENDING_DBG[0] = int(k[4:]); apply_nopages()
     elif k.startswith('times:'):                  # times:N  N frames: scanlines the theme's parts took (test builds): ThemeTask,
@@ -789,7 +830,7 @@ for k in sys.argv[3:]:
         for q_ in (0x020CFDC8, 0x020B78C4, 0x020CFE1C, 0x020B78B0): h.emu.memory.register_exec(q_, None)
     elif k == 'bldw':                             # who writes the sub screen's BLDCNT
         def bw_(a2_, s2_):
-            r_ = h.emu.memory.register_arm9; EV2_.append('w%x pc %08x lr %08x v %04x line %d' % (s2_, r_.r15, r_.r14, h.emu.memory.unsigned.read_short(0x04001050), h.emu.memory.unsigned.read_short(0x04000006))); return 0
+            r_ = h.emu.memory.register_arm9; EV2_.append('w%x pc %08x lr %08x v %04x line %d' % (s2_, r_.pc, r_.lr, h.emu.memory.unsigned.read_short(0x04001050), h.emu.memory.unsigned.read_short(0x04000006))); return 0
         EV2_ = globals().setdefault('EV2_', [])
         h.emu.memory.register_write(0x04001050, bw_, 4)
     elif k.startswith('ptr:'):                    # ptr:N:IDX,..  N frames: page, fingerprint, blend, probes, palette RAM
@@ -820,8 +861,8 @@ for k in sys.argv[3:]:
         bb2_ = sig_addr() - sb_['gRhScreenSig']; EV2_ = globals().setdefault('EV2_', []); BT_ = {}; BR_ = set()
         def br_(a2_, s2_): EV2_.append('    %3d ret %x' % (h.emu.memory.unsigned.read_short(0x04000006), a2_)); return 0
         def bt_(a2_, s2_):
-            r_ = h.emu.memory.register_arm9; EV2_.append('%3d %s <- %x  %s' % (h.emu.memory.unsigned.read_short(0x04000006), BT_.get(a2_, '?'), r_.r14, 'r1 %x r2 %x ' % (r_.r1, r_.r2) + ' '.join('%s=%d' % (v_[1:], h.emu.memory.unsigned.read_long(bb2_ + sb_[v_])) for v_ in ('sFrame', 'sBgFrame', 'sBgLoop', 'sPalEarly', 'sPalCommit', 'sOldCount') if v_ in sb_)))
-            q_ = r_.r14 & ~1
+            r_ = h.emu.memory.register_arm9; EV2_.append('%3d %s <- %x  %s' % (h.emu.memory.unsigned.read_short(0x04000006), BT_.get(a2_, '?'), r_.lr, 'r1 %x r2 %x ' % (r_.r1, r_.r2) + ' '.join('%s=%d' % (v_[1:], h.emu.memory.unsigned.read_long(bb2_ + sb_[v_])) for v_ in ('sFrame', 'sBgFrame', 'sBgLoop', 'sPalEarly', 'sPalCommit', 'sOldCount') if v_ in sb_)))
+            q_ = r_.lr & ~1
             if q_ not in BR_: BR_.add(q_); h.emu.memory.register_exec(q_, br_)
             return 0
         for n_ in k[7:].split(','):
@@ -829,7 +870,7 @@ for k in sys.argv[3:]:
     elif k.startswith('vwr:'):                    # vwr:ADDR[,ADDR]  who writes those VRAM addresses (4 bytes each), at which line
         def vw_(a2_, s2_):
             r_ = h.emu.memory.register_arm9
-            EV2_.append('vram %x size %d pc %08x lr %08x line %d' % (a2_, s2_, r_.r15, r_.r14, h.emu.memory.unsigned.read_short(0x04000006)))
+            EV2_.append('vram %x size %d pc %08x lr %08x line %d' % (a2_, s2_, r_.pc, r_.lr, h.emu.memory.unsigned.read_short(0x04000006)))
         EV2_ = globals().setdefault('EV2_', [])
         for ad_ in k[4:].split(','): h.emu.memory.register_write(int(ad_, 16), vw_, 4)
     elif k == 'hpt':                              # the HP text overlays' state (src/battle/rh_hptext.c) at every main sprite copy
@@ -844,19 +885,19 @@ for k in sys.argv[3:]:
         def mw_(a2_, s2_):
             r_ = h.emu.memory.register_arm9; u_ = h.emu.memory.unsigned
             v_ = {u_.read_short(r_.r1 + 2 * q_) for q_ in range(0, r_.r3 // 2, 7)}
-            EV2_.append('map bg%d off %x size %x values %d line %d lr %08x' % (r_.r0, r_.r2, r_.r3, len(v_), u_.read_short(0x04000006), r_.r14)); return 0
+            EV2_.append('map bg%d off %x size %x values %d line %d lr %08x' % (r_.r0, r_.r2, r_.r3, len(v_), u_.read_short(0x04000006), r_.lr)); return 0
         EV2_ = globals().setdefault('EV2_', [])
         h.emu.memory.register_exec(0x0201C014, mw_)
     elif k.startswith('palw:'):                   # palw:IDX  who writes that palette RAM entry
         def pw_(a2_, s2_):
             r_ = h.emu.memory.register_arm9; j_ = sig_addr() or 0
-            EV2_.append('pal %x size %d pc %08x (blob %x) lr %08x (blob %x) v %04x line %d' % (a2_, s2_, r_.r15, r_.r15 - j_ + PWS_, r_.r14, r_.r14 - j_ + PWS_, h.emu.memory.unsigned.read_short(a2_), h.emu.memory.unsigned.read_short(0x04000006))); return 0
+            EV2_.append('pal %x size %d pc %08x (blob %x) lr %08x (blob %x) v %04x line %d' % (a2_, s2_, r_.pc, r_.r15 - j_ + PWS_, r_.lr, r_.r14 - j_ + PWS_, h.emu.memory.unsigned.read_short(a2_), h.emu.memory.unsigned.read_short(0x04000006))); return 0
         EV2_ = globals().setdefault('EV2_', [])
         PWS_ = {l_.split()[2]: int(l_.split()[0], 16) for l_ in open(SP + '/syms.txt')}['gRhScreenSig']
         h.emu.memory.register_write(0x05000000 + 2 * int(k[5:]) if len(k) < 11 else int(k[5:], 16), pw_, 2)
     elif k == 'qtrace':                           # who runs the game's task queues, when (0x0201F880: r0 = the queue)
         def qt_(a2_, s2_):
-            r_ = h.emu.memory.register_arm9; print('  queue %08x lr %08x line %d' % (r_.r0, r_.r14, h.emu.memory.unsigned.read_short(0x04000006))); return 0
+            r_ = h.emu.memory.register_arm9; print('  queue %08x lr %08x line %d' % (r_.r0, r_.lr, h.emu.memory.unsigned.read_short(0x04000006))); return 0
         h.emu.memory.register_exec(0x0201F880, qt_)
         print('sys', ['%08x' % h.emu.memory.unsigned.read_long(0x021D110C + 4 * q_) for q_ in range(12)])
     elif k.startswith('sym:'):                    # sym:NAME,NAME  the theme blob's variables (syms.txt: nm of build/rhtheme_linked.o)

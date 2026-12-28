@@ -88,6 +88,8 @@ def _rules(narc, file, cols):
 _rules(14, 7, {r_ * 16 + e_: c_ for r_ in (1, 2, 3) for e_, c_ in ((1, 31), (3, 26), (4, 22))})
 # - the YES / NO buttons (narc 152 file 0): the letters' insides, an entry of their own (rhtheme/ ButtonLetter)
 _rules(152, 0, {7: 31, 23: 31})
+#   and their frames with NO selected (the owner's picture 34 has YES selected: YES red, NO dark blue): the other way round
+_rules(152, 0, {1: (6, 6, 9), 21: (30, 0, 0)})
 # - forgetting a move in battle (narc 71 file 23): its purple header as dark as the owner made Check Moves' orange one
 #   (picture 72), the strip below as there; the red FORGET / CANCEL button as the owner's blue CANCEL (picture 61)
 _rules(71, 23, {8 * 16 + e_: c_ for e_, c_ in {10: (10, 5, 15), 9: (8, 5, 13), 11: (8, 5, 12), 1: 9, 8: 3, 5: 1}.items()})
@@ -98,6 +100,10 @@ _rules(71, 23, {9 * 16 + 5: (31, 15, 12), 9 * 16 + 12: (31, 14, 16), 13 * 16 + 3
                 2 * 16 + 7: (22, 9, 0), 2 * 16 + 13: (28, 16, 1), 16 + 13: (22, 21, 1)})
 # - the Pokedex page of a Pokemon just caught: its title, arrow and Poke Ball white, as on the owner's INFO page (picture 28)
 _rules(68, 18, {2 * 16 + 2: 31, 7 * 16 + 15: 31, 7 * 16 + 1: 5})
+# - the Pokedex' bottom bar: its letters' own entry (rhtheme/rh_theme_code.c ThemePalette, narc 68 file 4)
+_rules(68, 2, {4: 31})
+# - OPTIONS: the red frame around CONFIRM or QUIT with the cursor on it
+_rules(72, 1, {15: (31, 3, 5)})
 _rules(68, 32, {15: 31})
 # - the evolution screen's lower half: the ball's top dark red as on the battle's (it stayed pale pink), the two lines at
 #   the bars dark (they stayed white)

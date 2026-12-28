@@ -539,11 +539,14 @@ void RH_BgCopyMap(u32 bg, const void *src, u32 offset, u32 size)
 {
     // (GX(S)_LoadBG0-3Scr, main then sub screen: ARM code)
     static const u32 load[8] = { 0x020CFF24, 0x020CFFE4, 0x020D00A4, 0x020D0164, 0x020CFF84, 0x020D0044, 0x020D0104, 0x020D01C4 };
+    BOOL on = bg <= 7 && sBlob != NULL && RHCT_UiTheme() == RH_THEME_AMOLED;
+    if (on)
+        sBlob->map(bg, src, offset, size | RH_MAP_BEFORE);    // (the copy brings the patched cells: two lines were drawn without)
     ((void (*)(const void *, u32))0x020D2894)(src, size);     // DC_FlushRange
     if (bg > 7)
         return;
     ((void (*)(const void *, u32, u32))load[bg])(src, offset, size);
-    if (sBlob != NULL && RHCT_UiTheme() == RH_THEME_AMOLED)
+    if (on)
         sBlob->map(bg, src, offset, size);
 }
 

@@ -15,6 +15,7 @@
 #define RH_THEME_AMOLED     2
 #define RH_THEME_IDS        3   // test builds only: every colour becomes its id (palette slot, index)
 
+#define RH_MAP_BEFORE 0x80000000
 #define RHTB_MAGIC 0x42544852   // "RHTB"
 #define RHTB_BASE  0x0A000000   // the address rhtheme/ is linked at (nothing of the game's lives there)
 
@@ -27,7 +28,7 @@ struct RhThemeBlob
     void (*oam)(u32 offset, u32 size, u16 *src);   // (src: the game's buffer copied, patched too)   // after the game copied sprites to OAM (main screen: offset < 0x400)
     void (*pltt)(u32 at, u32 size, u16 *src);       // before the game's colours are copied into palette RAM (at: byte offset)
     void (*bg)(void *bgl, u32 phase);              // the game's vertical blank map copies: before (0) and after (1)
-    void (*map)(u32 bg, const u16 *src, u32 offset, u32 size);   // the game just copied (part of) a layer's map (bg 0-7)
+    void (*map)(u32 bg, const u16 *src, u32 offset, u32 size);   // (part of) a layer's map (bg 0-7): about to be copied (size | RH_MAP_BEFORE), just copied
     const u32 *objCopies, *regPatches;             // the shown page's counts: oam is only called when one isn't 0
     // for the battle's single-sprite copies (500 a frame), whether the theme has anything to do with one: the slots its
     // overlay sprites hold, the tiles (a bit each) and palette rows (a bit each, per engine) its entries act on

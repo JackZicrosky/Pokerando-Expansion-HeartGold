@@ -22,7 +22,9 @@
 
 
 .org 0x021E5AA2 // expand the ram usable by the dex (give about 12 more kb just in case)
-    mov r2, #0x67 // old:  mov r2, #0x61
+    // (0x67 left 26 kb free on the search results, less than the species text files need: the load gave NULL and moving onto a mon
+    //  crashed the game.  the parent heap has 540 kb to spare here)
+    mov r2, #0xA0 // old:  mov r2, #0x61
     // later lsld by 0xC to get space to pass to 0x201A910
 
 

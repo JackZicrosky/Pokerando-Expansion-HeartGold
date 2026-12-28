@@ -628,6 +628,7 @@ static void ReplaceRows(u32 *w, u32 *end, struct PgRow *row, u32 n, u32 bloom)
 // had, the spare ones, and the word as the theme left it. Re-applied every frame while the screen shows (the game may redraw), undone
 // when it changes.
 static BOOL sPatchNew;           // (a new page's patches: not gone through yet)
+static u32 sPatchDead;           // (one that didn't stick, its number + 1: no video memory there)
 static void TilePatches(BOOL undo);
 // The last screen's tile patches when the next one was recognised before it shows (EarlyTask): undone in the vertical
 // blank that brings the new screen's maps, not while the old screen is still in the picture
@@ -681,9 +682,20 @@ static void TilePatches(BOOL undo)
         for (i = 0; i < n && *PW(k[i]) == v[i]; i++)
             ;
         if (i == n)
-            return;
+        {
+            if (sPatchDead == 0)
+                return;
+            vu16 *b = PW(k[sPatchDead - 1]);     // (is there video memory again? one write and back tells)
+            u16 w = *b;
+            *b = w ^ 1;
+            if (*b == w)
+                return;
+            *b = w;
+        }
     }
     sPatchNew = FALSE;
+    if (!undo)
+        sPatchDead = 0;
     u32 tEnd = 0;                                // (undo: this tile's last patch + 1)
     BOOL tDrawn = FALSE;                         // (and whether the game has drawn another tile there)
     for (i = 0; i < n; i++)
@@ -727,6 +739,12 @@ static void TilePatches(BOOL undo)
                 f[i] = (u16)w;
                 *b = (u16)(w = t[i]);
                 own = 0xFFFF;
+                if (*b != (u16)w)
+                {
+                    w = *b;
+                    own = 0;
+                    sPatchDead = i + 1;
+                }
             }
             k[i] = PatchOwn(k[i], own);
             v[i] = (u16)w;
@@ -754,6 +772,12 @@ static void TilePatches(BOOL undo)
             {
                 *b = (u16)(w = (w & ~m) | (t[i] & m));
                 own |= m;
+                if (*b != (u16)w)                // (no video memory there now, a screen closed: kept as it reads, tried again when
+                {                                // there is some - in every blank the game's loading took 25 frames longer)
+                    w = *b;
+                    own = 0;
+                    sPatchDead = i + 1;
+                }
                 u32 j;
                 for (j = i; j-- > 0 && PA(k[j]) == a;)
                     v[j] = (u16)w;
@@ -1389,6 +1413,24 @@ static void RowRules(BOOL undo)
         }
 }
 
+static u32 sMenuRed;                // (the field menu's button the game has just marked, + 1: MenuRed)
+static u32 sMenuDim;                // (MenuOpens has the others dimmed)
+// the page after MenuOpens: the colours it wrote over that no undo list has (as loaded: the page's rules read them) - all pending,
+// the page's own come in the same vertical blank
+static void MenuOpensUndo(void)
+{
+    u32 k;
+    for (k = 0; k < 7 && sMenuDim != 0; k++)
+        if (k != sMenuDim - 1 && GetIndex(770 + k * 16) == 0x8421)
+        {
+            PalW(770 + k * 16, 0x0842);
+            PalW(777 + k * 16, 0x1D81);
+        }
+    if (sMenuDim != 0 && PAL[225] == 0x0421)
+        PalW(225, 0x2D6B);
+    sMenuDim = 0;
+}
+
 static BOOL sFuzzyShown, sFuzzyNext;    // the shown (next) page was found by FuzzyFind
 struct ObjCopy { u32 w[2], mine; };   // (ObjCopies, below; mine: the copy's place was found empty, it is the theme's)
 static struct ObjCopy *sObjCopies;
@@ -1557,6 +1599,13 @@ static void ShowScreen(u32 sig)
     n = 0;
     if (PgRead(file, &n, 4) == 4 && n != 0 && n <= 8192)
     {
+        // (the index patches' memory first: small, and without them the whole screen is wrong - the Pokedex's search
+        // results had room for their many tile patches only and stayed white)
+        i = 0;
+        PgSeek(file, ent[1] + 4 + mid * 8 + 4 + n * 8, 0);
+        if (PgRead(file, &i, 4) == 4 && i != 0 && i <= 1024)
+            sIndexUndo = PageAlloc(i * 12);
+        PgSeek(file, ent[1] + 4 + mid * 8 + 4, 0);
         sPatch = PageAlloc(n * PATCH_BYTES);
         if (sPatch != NULL)
         {
@@ -1572,7 +1621,8 @@ static void ShowScreen(u32 sig)
     pair[1] = ent[1] + 4 + mid * 8 + 4 + n * 8;
     if (PgRead(file, &n, 4) == 4 && n != 0 && n <= 1024)
     {
-        sIndexUndo = PageAlloc(n * 12);
+        if (sIndexUndo == NULL)
+            sIndexUndo = PageAlloc(n * 12);
         if (sIndexUndo != NULL)
         {
             PgRead(file, sIndexUndo + n, n * 4);
@@ -1849,6 +1899,24 @@ static BOOL sUpkeepLate;    // (the upkeep below is left to ThemeBg, after the g
 static void Upkeep(BOOL early);
 static u32 sOffLate;            // (src/rh_theme.c RH_EngineBTogglePlanes)
 
+static void MenuOpens(void)
+{
+    static const u16 dim[5][2] = { { 2, 0x8421 }, { 3, 0x8842 }, { 5, 0x8421 }, { 9, 0x8421 }, { 15, 0x8842 } };
+    u32 k, r = sMenuRed - 1;
+    sMenuRed = 0;
+    if (sLastSig != 0x79F74C11)
+        return;
+    sMenuDim = r + 1;
+    for (k = 0; k < 7 * 5; k++)
+        if (k / 5 != r)
+            PAL[768 + k / 5 * 16 + dim[k % 5][0]] = dim[k % 5][1];
+    PAL[517] = 0xA203;
+    PAL[915] = 0xBB23;                      // (the title's X)
+    PAL[916] = 0xAEA3;
+    PAL[917] = 0xA203;
+    if ((PAL[225] & 0x7FFF) == 0x2D6B)      // (the upper screen's strip: its first line, dark in the open menu)
+        PAL[225] = 0x0421;
+}
 static void RegTask_(void *task, void *data)
 {
     u32 i;
@@ -1902,6 +1970,11 @@ static void RegTask_(void *task, void *data)
         OldUndo();
     // (EarlyTask's page too: its maps come in this blank)
     sUpkeepLate = (sFrame - sBgFrame == 1 && !(sPatchNew && !sEarlyOk)) || (sEarlyOk && sPalEarly);
+    // (the trainer card's sides: no map comes for two frames, the badges' new tiles go in with their colours)
+    if (sPatchNew && !sPalMode && (sLastSig == 0xC4275D81 || sLastSig == 0x7DEE0E4E))
+        sUpkeepLate = FALSE;
+    if (sMenuRed != 0 && !sPalMode)
+        MenuOpens();
     if (sUpkeepLate)
         sFrame++;
     else
@@ -2145,7 +2218,9 @@ static void ThemeTaskRun(void *task, void *data)
         {
             if (sOldPatch == NULL)
             {
-                sOldWait = sEarly;
+                // (not between the trainer card's sides: the game copies no map for two frames there, its badges' faces had the new
+                // colours with the old tiles - black eyes)
+                sOldWait = sEarly && sig != 0xC4275D81 && sig != 0x7DEE0E4E;
                 sOldPatch = sPatch;
                 sOldVal = sPatchVal;
                 sOldCount = sPatchCount;
@@ -2246,6 +2321,7 @@ static void ThemeTaskRun(void *task, void *data)
             Heap_Free(sRules);
             sRules = NULL;
         }
+        MenuOpensUndo();
         sFuzzyShown = sFuzzyNext;
         ShowScreen(sig);
         shown = 1;
@@ -2606,6 +2682,19 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
             }
         return;
     }
+    if (narcId == 68 && fileId == 4 && data != NULL && fileSize >= 0x30 + 192 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        // (the Pokedex' bottom bar, AREA SIZE FORMS BACK: its letters share entry 3 with the buttons' edges: 4, white. Its tiles:)
+        static const u32 at[] = { 0x07800000, 0x07F79E1B, 0x00002F80, 0x000001E7 };     // (87 .. 168, a bit each, from 64)
+        u32 i, q, *d = (u32 *)(data + 0x30);
+        for (i = 64 * 8; i < 169 * 8; i++)
+            if (at[(i >> 8) - 2] >> (i >> 3 & 31) & 1)
+                for (q = 0; q < 32; q += 4)
+                    if ((d[i] >> q & 15) == 3)
+                        d[i] ^= 7u << q;
+        return;
+    }
     if (narcId == 165 && fileId == 1 && data != NULL && fileSize >= 0x30 + 27 * 32 && *(u32 *)data == 0x4E434752
         && RHCT_UiTheme() == RH_THEME_AMOLED)
     {
@@ -2667,6 +2756,17 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
     }
 #endif
     ThemeRead(narcId, fileId, start, size, data + start, TRUE, ctx);
+    if (narcId == 68 && (fileId == 2 || fileId == 18))
+    {
+        // (the Pokedex: two entries nothing uses in Default, magenta, that the SIZE page's art is given - its colours come a
+        // frame after its tiles when the page is opened again, or from AREA)
+        u16 *c = (u16 *)(data + start) + (fileId == 2 ? 161 : 58);
+        if (((u8 *)c - data) + 2 <= (s32)fileSize && (*c & 0x7FFF) == 0x7C1F)
+            *c = fileId == 2 ? 0x7FFF : 7 | 7 << 5 | 7 << 10;
+        // (the round A of AREA and CANCEL, white; black on the cover: loaded first, or its own page's)
+        if (fileId == 2 && ctx != 43031 && ((u8 *)(c + 2) - data) + 2 <= (s32)fileSize)
+            c[2] = 0x7FFF;
+    }
     if ((narcId == 101 && fileId == 4) || (narcId == 241 && fileId == 0))
     {
         // (the Hall of Fame and the Unown Report load the font before their own colours, and write with the font's fill colour)
@@ -3196,6 +3296,18 @@ static void ThemeOam_(u32 offset, u32 size, u16 *src)
 }
 
 // after the game copied colours into palette RAM: the colour rules on top (the game writes some colours every frame)
+// The field menu opened with the cursor: the game's red in a button's row (entry 2; it loads the rows one by one, in the middle of
+// the picture) - from the next vertical blank on the others lose their outlines and the window's border is lit: its page (picture
+// 26) is only recognised a frame later
+static void MenuRed(u32 first, u32 cnt, const u16 *src)
+{
+    u32 r;
+    if (sPalMode || sLastSig != 0x79F74C11 || first + cnt <= 770 || first >= 880)
+        return;
+    for (r = 0; r < 7; r++)
+        if (770 + r * 16 >= first && 770 + r * 16 < first + cnt && (src[770 + r * 16 - first] & 0x7FFF) == 0x4A3C)
+            sMenuRed = r + 1;
+}
 static void ThemePltt_(u32 at, u32 size, u16 *src)
 {
     sPalDirty = TRUE;
@@ -3285,6 +3397,7 @@ static void ThemePltt_(u32 at, u32 size, u16 *src)
                 }
         }
     }
+    MenuRed(first, cnt, src);
 }
 
 // what the resident part calls (the first thing in data/rh_theme.bin: rhtheme/linker.ld)
@@ -3327,10 +3440,36 @@ static void EarlyTask(void *task, void *data)
 static void ThemeBg(void *bgl, u32 phase) { ThemeBg_(bgl, phase); }
 // the game just copied (part of) a layer's map: the shown screen's patches on those cells at once - only when every one
 // of them holds what the patch was learned from (else it is another screen's map: the next pass decides)
+// Before the copy (RH_MAP_BEFORE) they go into the game's own buffer, so the copy brings them - in the middle of the
+// picture two lines were drawn before they were in (the save prompt's POKeDEX label) - and out of it again after it.
+static u32 sMapIn, sMapNest;        // (the patches in the buffer now, from sMapLo; copies the vertical blank does meanwhile)
+static u32 sMapLo;
 static void ThemeMap(u32 bg, const u16 *src, u32 offset, u32 size)
 {
+    BOOL before = size >> 31;
+    size &= ~RH_MAP_BEFORE;
+    if (before && sMapIn != 0)
+    {
+        sMapNest++;
+        return;
+    }
+    if (!before && sMapNest != 0)
+        sMapNest--;
+    else if (!before && sMapIn != 0)
+    {
+        u32 k, b0 = ((*(vu16 *)((bg >= 4 ? 0x04001000 : 0x04000000) + 8 + 2 * (bg & 3)) >> 8 & 31) * 0x800 + offset
+                     + (bg >= 4 ? 0x200000 : (*(vu32 *)0x04000000 >> 27 & 7) * 0x10000)) / 2;
+        for (k = sMapLo; k < sMapLo + sMapIn; k++)
+        {
+            u16 *d = (u16 *)src + (PA(sPatch[k]) - b0);
+            u32 m = PM(sPatch[k]);
+            *d = (u16)((*d & ~m) | (((const u16 *)(sPatch + sPatchCount))[k] & m));
+        }
+        sMapIn = 0;
+    }
     u32 io = bg >= 4 ? 0x04001000 : 0x04000000, base, lo = 0, hi = sPatchCount, i, pass;
-    if (bg >= 4 && sObjOvCount != 0 && size >= 0x600)
+    // (not the trainer card's: those are the faces of the badges, on the upper screen - black eyes as the card turned)
+    if (!before && bg >= 4 && sObjOvCount != 0 && size >= 0x600 && sLastSig != 0xC4275D81 && sLastSig != 0x7DEE0E4E)
     {
         // (the game empties a layer of the lower screen: the page's overlay sprites go with it, not a frame later when
         // the next screen is recognised - the battle menu's arcs stayed on the bare background)
@@ -3340,7 +3479,7 @@ static void ThemeMap(u32 bg, const u16 *src, u32 offset, u32 size)
             OverlaysHide();
     }
     // (the Mart puts its last message box up in the middle of a picture)
-    if (bg == 4 && sPgShown != 0 && (sLastCfg == 0x54F4A043 || sLastCfg == 0xD0DB2015) && !sPalMode)
+    if (!before && bg == 4 && sPgShown != 0 && (sLastCfg == 0x54F4A043 || sLastCfg == 0xD0DB2015) && !sPalMode)
         MartFill();
     if (hi == 0 || sPatchVal == NULL)
         return;
@@ -3363,6 +3502,13 @@ static void ThemeMap(u32 bg, const u16 *src, u32 offset, u32 size)
             {
                 if (((src[PA(sPatch[i]) - base] ^ f[0]) & m) != 0)
                     return;
+            }
+            else if (before)
+            {
+                u16 *d = (u16 *)src + (PA(sPatch[i]) - base);
+                *d = (u16)((*d & ~m) | (f[sPatchCount] & m));
+                sMapLo = lo;
+                sMapIn = i + 1 - lo;
             }
             else
             {
