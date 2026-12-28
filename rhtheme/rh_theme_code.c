@@ -1424,7 +1424,9 @@ static void RowRules(BOOL undo)
 }
 
 static u32 sMenuRed;                // (the field menu's button the game has just marked, + 1: MenuRed)
+static u16 sMenuRow[2];             // (its red: entries 2 and 9 of its row)
 static u32 sMenuDim;                // (MenuOpens has the others dimmed)
+static u32 sPenFrame;               // (the last vertical blank with the pen on the touch screen)
 // the page after MenuOpens: the colours it wrote over that no undo list has (as loaded: the page's rules read them) - all pending,
 // the page's own come in the same vertical blank
 static void MenuOpensUndo(void)
@@ -1912,6 +1914,7 @@ static u32 sOffLate;            // (src/rh_theme.c RH_EngineBTogglePlanes)
 static void MenuOpens(void)
 {
     static const u16 dim[5][2] = { { 2, 0x8421 }, { 3, 0x8842 }, { 5, 0x8421 }, { 9, 0x8421 }, { 15, 0x8842 } };
+    static const u16 lit[5][2] = { { 3, 0xEFB9 }, { 4, 0xDF52 }, { 5, 0xC6CB }, { 8, 0xAA25 }, { 15, 0xFFFF } };
     u32 k, r = sMenuRed - 1;
     sMenuRed = 0;
     if (sLastSig != 0x79F74C11)
@@ -1920,6 +1923,10 @@ static void MenuOpens(void)
     for (k = 0; k < 7 * 5; k++)
         if (k / 5 != r)
             PAL[768 + k / 5 * 16 + dim[k % 5][0]] = dim[k % 5][1];
+    for (k = 0; k < 5; k++)
+        PAL[768 + r * 16 + lit[k][0]] = lit[k][1];
+    PAL[770 + r * 16] = sMenuRow[0];
+    PAL[777 + r * 16] = sMenuRow[1];
     PAL[517] = 0xA203;
     PAL[915] = 0xBB23;                      // (the title's X)
     PAL[916] = 0xAEA3;
@@ -1983,6 +1990,8 @@ static void RegTask_(void *task, void *data)
     // (the trainer card's sides: no map comes for two frames, the badges' new tiles go in with their colours)
     if (sPatchNew && !sPalMode && (sLastSig == 0xC4275D81 || sLastSig == 0x7DEE0E4E))
         sUpkeepLate = FALSE;
+    if (*(vu16 *)0x021D1172 != 0)               // (gSystem.touchHeld)
+        sPenFrame = sFrame;
     if (sMenuRed != 0 && !sPalMode)
         MenuOpens();
     if (sUpkeepLate)
@@ -3307,16 +3316,24 @@ static void ThemeOam_(u32 offset, u32 size, u16 *src)
 
 // after the game copied colours into palette RAM: the colour rules on top (the game writes some colours every frame)
 // The field menu opened with the cursor: the game's red in a button's row (entry 2; it loads the rows one by one, in the middle of
-// the picture) - from the next vertical blank on the others lose their outlines and the window's border is lit: its page (picture
-// 26) is only recognised a frame later
-static void MenuRed(u32 first, u32 cnt, const u16 *src)
+// the picture). That row and all that goes with it come in the next vertical blank (MenuOpens): the menu's page (picture 26) is only
+// recognised a frame later. A button pressed on the closed menu gets the red too, but stays dark (picture 73): the pen is, or was
+// just now, on the screen
+static void MenuRed(u32 first, u32 cnt, u16 *src)
 {
-    u32 r;
-    if (sPalMode || sLastSig != 0x79F74C11 || first + cnt <= 770 || first >= 880)
+    u32 r, k;
+    if (sPalMode || sLastSig != 0x79F74C11 || first + cnt <= 770 || first >= 880 || sFrame - sPenFrame < 30)
         return;
     for (r = 0; r < 7; r++)
-        if (770 + r * 16 >= first && 770 + r * 16 < first + cnt && (src[770 + r * 16 - first] & 0x7FFF) == 0x4A3C)
+        if (768 + r * 16 >= first && 784 + r * 16 <= first + cnt && (src[770 + r * 16 - first] & 0x7FFF) == 0x4A3C)
+        {
+            u16 *s = src + 768 + r * 16 - first;
             sMenuRed = r + 1;
+            sMenuRow[0] = s[2];
+            sMenuRow[1] = s[9];
+            for (k = 0; k < 16; k++)
+                s[k] = PAL[768 + r * 16 + k];
+        }
 }
 static void ThemePltt_(u32 at, u32 size, u16 *src)
 {

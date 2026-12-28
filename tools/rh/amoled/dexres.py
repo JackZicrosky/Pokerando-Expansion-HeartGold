@@ -27,4 +27,8 @@ for tag,t in T.items():
     J['x_74_%s.png'%tag]=q; print(tag,len(q['vpatch']),len(q['ipatch']))
 # (and the search page's: every cell of its text, for other values than the picture's)
 q=J['74_pokedex_search.png']; h={(e[0],e[1]) for e in q['vpatch']}; q['vpatch']+=[e for e in X['cells']+X['px'] if (e[0],e[1]) not in h]
+# (the picture's own white pixels: four in its labels - white by themselves in the text's palette row now, no patch - and 15 on START's edge)
+w={(0x60028ec,0),(0x60027ac,0),(0x6001343,1),(0x60013c0,0)}; q['vpatch']=[e for e in q['vpatch'] if (e[0],e[1]) not in w]
+q['vpatch']+=[[a,h,15,2] for a,h in((0x6013e59,0),(0x6013e78,1),(0x6013e79,0),(0x6013e79,1),(0x6013e7a,0),(0x6013e98,0),(0x6013e9b,1),(0x6013eb8,0),(0x6013eb8,1),
+    (0x6013eb9,0),(0x6013eb9,1),(0x6013eba,0),(0x6013e9d,1),(0x6013ebd,1),(0x6013ebe,0))]
 json.dump(J,open('screens.json','w'))
