@@ -203,6 +203,9 @@ _rules(144, 22, {102: 7})
 _rules(144, 23, {102: 7})
 for k_ in [(23, 151), (24, 151)] + [(25, e_) for e_ in range(146, 152)]:      # (other colours there)
     del RULES[(144, *k_)]
+# - the phone's upper panel: skin 4's shading and skin 2's black lower half as the game's
+_rules(146, 7, {6: (3, 3, 2), 7: (7, 6, 5), 8: (11, 9, 8)})
+_rules(146, 5, {1: 0})
 # - the markers' word boxes and their text
 _rules(144, 0, {18: 7, 19: 7, 20: 7, 21: 7, 51: 31, 52: 13})
 # - the word list of the map's markers, mail and the like (narc 76)
@@ -212,7 +215,10 @@ _rules(76, 6, {17: (17, 14, 11), 33: (24, 21, 18), 25: (2, 8, 5), 26: (1, 7, 4),
 _rules(76, 10, {14: 31, 15: (4, 3, 2)})
 _rules(76, 16, {13: (3, 8, 3), 14: 7, 15: 7, 5: 31, 4: 13})
 # (skin 4's arrows: dark grey on what is dark grey now - black, as the owner's)
-SKIN_FIX = {(146, 13, 5): (0, 0, 0), (146, 13, 1): (7, 7, 7), (146, 13, 2): (5, 5, 5), (146, 13, 3): (5, 5, 5), (146, 15, 14): (4, 6, 6)}
+SKIN_FIX = {(146, 13, 5): (0, 0, 0), (146, 13, 1): (7, 7, 7), (146, 13, 2): (5, 5, 5), (146, 13, 3): (5, 5, 5), (146, 15, 14): (4, 6, 6),
+            # (skin 4's clock keeps its light panel - its digits are black -, skin 5's corner
+            # shades beside its white corners)
+            (143, 27, 222): (26, 26, 26), (143, 28, 222): (22, 19, 19)}
 SKIN_FILES = [(143, 30), (143, 24), (143, 0), (144, 20), (144, 14), (145, 4), (146, 10), (146, 4)]   # Pokegear skin 1 files
 NEAR = 3            # max channel distance for "nearest recoloured colour"
 CONSISTENT = 0.75

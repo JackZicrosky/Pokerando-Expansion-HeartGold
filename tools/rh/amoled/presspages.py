@@ -196,4 +196,25 @@ for n in ('63_battle_bag_items.png','70_battle_item_use.png'):
 q=J['34_save_prompt.png']; h={(e[0],e[1]) for e in q['vpatch']}
 q['vpatch']+=[[a,1,4,2] for r in range(19,23) for c in range(2,29) for a in [0x6207000+2*(32*r+c)+1] if (a,1) not in h]
 q['vpatch']=[e for e in q['vpatch'] if e!=[0x620117c,0,2,9]]      # (a shadow pixel of a cell that had kept the game's row)
+# the Pokegear's upper screen in skins 2-6 (no pictures: mkskins.py had left it as in Default) as the owner's skin 1: the markers'
+# boxes, the white lines and frames and the signal's edge dark grey; skin 2's waves too
+for g,l in zip('23456','bcdef'):
+    for n in ('36%s_pokegear_phone'%l,'37%s_pokegear_map'%l,'38%s_pokegear_skins'%l):
+        n+='_skin%s.png'%g
+        if n not in J: continue
+        setp(n,{831:0x1ce7})
+        if n[:2]!='38': setp(n,{514:0x1ce7})
+        if g=='2': setp(n,{731:0x1ce7,734:0x18c6})
+        if n[:2]=='37': setp(n,{{'2':520,'3':520,'4':519,'5':522,'6':522}[g]:0x18c6})      # (the round boxes' rim, as skin 1's 520)
+# the battle bag's buttons while pressed: the thin frame is entry 14 of the pressed tiles (two steps), also a shade of the other
+# buttons' faces: entry 9 instead (no button shows it), yellow as in the owner's 69, the blue back button's blue
+for n in ('63_battle_bag_items.png','70_battle_item_use.png'):
+    q=J[n]; F=json.load(open('pressframe.json')); q['vpatch']=[e for e in q['vpatch'] if e not in F]+F
+    setp(n,{**{512+16*r+9:C5(30,22,0) for r in (8,9,10,11)},**{512+16*r+9:C5(7,18,28) for r in (2,3)}})
+# (the item list's entry 4 is the grey of the other buttons' corners: the pressed ones' ring black, 69 again)
+q=J['63_battle_bag_items.png']; F=json.load(open('pressring.json')); q['vpatch']=[e for e in q['vpatch'] if e not in F]+F
+# the phone of skins 1 and 2 is one layout, so one page (36): its upper box's two colours are other parts in skin 2 (the box came
+# out grey); the skins' own palette files have them
+J['36_pokegear_phone.png']['ipatch']=[e for e in J['36_pokegear_phone.png']['ipatch'] if e[0] not in (513,514)]
+setp('37f_pokegear_map_skin6.png',{521:C5(3,16,15),522:C5(3,10,9)})      # (the frame's inner glow, white in Default: the frame is dark)
 if len(sys.argv)>1: json.dump(J,open('screens.json','w'))
