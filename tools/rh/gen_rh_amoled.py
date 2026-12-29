@@ -102,6 +102,10 @@ _rules(71, 23, {9 * 16 + 5: (31, 15, 12), 9 * 16 + 12: (31, 14, 16), 13 * 16 + 3
 _rules(68, 18, {2 * 16 + 2: 31, 7 * 16 + 15: 31, 7 * 16 + 1: 5})
 # - the Pokedex' bottom bar: its letters' own entry (rhtheme/rh_theme_code.c ThemePalette, narc 68 file 4)
 _rules(68, 2, {4: 31})
+#   and its grid (row 1: ground 15, lines 4), black before the list's page is in: grey for the first frames of every fade in
+_rules(68, 2, {31: 0, 20: 1})
+#   and START's outline / the cover's texts (rhtheme/ ThemePalette, narc 68 file 1)
+_rules(68, 2, {146: 3, 159: 31})
 # - OPTIONS: the red frame around CONFIRM or QUIT with the cursor on it
 _rules(72, 1, {15: (31, 3, 5)})
 _rules(68, 32, {15: 31})

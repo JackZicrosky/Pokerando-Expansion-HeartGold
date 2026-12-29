@@ -2101,6 +2101,7 @@ static void CardSignature(BOOL all)
 static u32 sLastBase;       // the fingerprint before a version's colour went in (FindPage)
 static u32 sEarly;                 // (EarlyTask: the game's map buffers fingerprinted before its vertical blank copy)
 static u32 sCardSig;
+static u32 sDexSig, sDexAt;          // (the Pokedex search at work: its fingerprint, since when)
 static BOOL sNewShown;              // (ThemeTaskRun put a new screen's page in)
                                    // (sEarlyOk: EarlyTask found the maps about to be copied to be the shown page's: ThemeBg patches them)
 static void ThemeTaskRun(void *task, void *data)
@@ -2169,6 +2170,27 @@ static void ThemeTaskRun(void *task, void *data)
         }
         else
             sKeepAt = sFrame;
+        // (the Pokedex search at work, its form and the results sliding, the cover back over them: a fingerprint every two frames,
+        // others for every text in the form. The search's page stays while it searches; from the first move on the results'
+        // while they come (0x5EA4C401), theirs when the cover slides; the same with the cursor on a Pokemon, its INFO above; and the
+        // list itself, half drawn over the form)
+        if (sig != 0 && sPgShown != 0
+            && (sCurCfg == 0xDBC2FBFF ? sLastSig == 0x48B46280 || sLastSig == 0x5EA4C401 || sLastSig == 0xDCEC4F5E
+                                      : (sCurCfg == 0x14BF4851 && sLastSig == 0x3C022C83) || (sCurCfg == 0xC41DC2B7 && sLastSig == 0x95004A52))
+            && FindPage(sig) == 0 && FuzzyFind(sig) == 0)
+        {
+            if (sLastSig != 0x48B46280 || sDexSig == 0 || sig == sDexSig)
+            {
+                if (sDexSig == 0)
+                    sDexAt = sFrame;
+                sDexSig = sig;
+                sig = sLastSig;
+            }
+            else if (sFrame - sDexAt >= 30)
+                sig = 0x5EA4C401;
+        }
+        else
+            sDexSig = 0;
         if (sPressed && ((v = FuzzyFind(sig)) == 0 || !sFzAll || v == sLastSig))
             sig = sLastSig;
         else if (sEarly && sMenuComes != 0x300 && FindPage(sig) == 0
@@ -2701,14 +2723,65 @@ static void ThemePalette(u32 narcId, s32 fileId, u8 *data, u32 fileSize)
             }
         return;
     }
+    if (narcId == 68 && fileId == 58 && data != NULL && fileSize >= 0x30 + 288 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        // (the Pokedex search's form and its grid, both screens: their white is the texts' entry 2: 3, black - the texts stay white
+        // wherever the form slides)
+        u32 i, q, *d = (u32 *)(data + 0x30);
+        for (i = 0; i < 288 * 8; i++)
+            for (q = 0; q < 32; q += 4)
+                if ((d[i] >> q & 15) == 2)
+                    d[i] ^= 1u << q;
+        return;
+    }
+    if (narcId == 68 && fileId == 1 && data != NULL && fileSize >= 0x30 + 280 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        // (the Pokedex' list and the strip of its cover: START's and INFO's white was entry 15 with the cover's texts, its outline 15 in the
+        // owner's dark - the game writes the texts and this file again under the shown page, their patches came a frame late. The
+        // letters 15, white, their outline 2, the strip's edge 12 instead of the letters' 1. { tile, entry 1's, 2's, 12's, 15's })
+        static const u8 to[][5] = {
+            { 27, 1, 15, 12, 2 }, { 28, 1, 15, 12, 2 }, { 29, 1, 15, 12, 2 }, { 30, 1, 15, 12, 2 }, { 31, 1, 15, 12, 2 },
+            { 65, 1, 15, 12, 2 }, { 66, 1, 15, 12, 2 }, { 67, 12, 15, 6, 2 },
+            { 228, 15, 2, 12, 2 }, { 245, 15, 2, 12, 2 }, { 247, 15, 2, 12, 2 }, { 249, 15, 2, 12, 2 }, { 251, 15, 2, 12, 2 }, { 253, 15, 2, 12, 2 },
+            { 229, 15, 2, 12, 15 }, { 246, 15, 2, 12, 15 }, { 248, 15, 2, 12, 15 }, { 250, 15, 2, 12, 15 }, { 252, 15, 2, 12, 15 }, { 254, 15, 2, 12, 15 },
+            { 32, 12, 2, 6, 15 }, { 33, 12, 2, 6, 15 }, { 41, 12, 2, 6, 15 }, { 42, 12, 2, 6, 15 }, { 43, 12, 2, 6, 15 }, { 63, 12, 2, 6, 15 } };
+        u32 i, k, q, *d = (u32 *)(data + 0x30);
+        for (k = 0; k < sizeof(to) / sizeof(to[0]); k++)
+            for (i = 0; i < 8; i++)
+            {
+                u32 *w = d + to[k][0] * 8 + i, v = *w;
+                for (q = 0; q < 32; q += 4)
+                {
+                    u32 e = v >> q & 15, t = e == 1 ? to[k][1] : e == 2 ? to[k][2] : e == 12 ? to[k][3] : e == 15 ? to[k][4] : e;
+                    v ^= (e ^ t) << q;
+                }
+                *w = v;
+            }
+        d[254 * 8 + 2] ^= (15u ^ 12u) << 16;
+        return;
+    }
+    if (narcId == 68 && fileId == 17 && data != NULL && fileSize >= 0x30 + 128 * 32 && *(u32 *)data == 0x4E434752
+        && RHCT_UiTheme() == RH_THEME_AMOLED)
+    {
+        // (the Pokedex' cover: its ring shares entry 2 with the white title of the list it slides off: 14, which neither uses)
+        u32 i, q, *d = (u32 *)(data + 0x30);
+        for (i = 0; i < 128 * 8; i++)
+            for (q = 0; q < 32; q += 4)
+                if ((d[i] >> q & 15) == 2)
+                    d[i] ^= 12u << q;
+        return;
+    }
     if (narcId == 68 && fileId == 4 && data != NULL && fileSize >= 0x30 + 192 * 32 && *(u32 *)data == 0x4E434752
         && RHCT_UiTheme() == RH_THEME_AMOLED)
     {
-        // (the Pokedex' bottom bar, AREA SIZE FORMS BACK: its letters share entry 3 with the buttons' edges: 4, white. Its tiles:)
-        static const u32 at[] = { 0x07800000, 0x07F79E1B, 0x00002F80, 0x000001E7 };     // (87 .. 168, a bit each, from 64)
+        // (the Pokedex' bottom bar, AREA SIZE FORMS BACK and SEARCH CRY DETAILS QUIT OPEN: its letters share entry 3 with the
+        // buttons' edges: 4, white. Its tiles, a bit each:)
+        static const u32 at[] = { 0xF3DEC318, 0xF79F1E3C, 0x079E78FF, 0x07F79E1B, 0x03F02F80, 0x03F001E7 };
         u32 i, q, *d = (u32 *)(data + 0x30);
-        for (i = 64 * 8; i < 169 * 8; i++)
-            if (at[(i >> 8) - 2] >> (i >> 3 & 31) & 1)
+        for (i = 0; i < 192 * 8; i++)              // (four of them, 3 4 14 15, have the button's edge in their first two rows)
+            if (at[i >> 8] >> (i >> 3 & 31) & 1 && (i >= 16 * 8 || (i & 7) >= 2 || (i >> 3) == 8 || (i >> 3) == 9))
                 for (q = 0; q < 32; q += 4)
                     if ((d[i] >> q & 15) == 3)
                         d[i] ^= 7u << q;
