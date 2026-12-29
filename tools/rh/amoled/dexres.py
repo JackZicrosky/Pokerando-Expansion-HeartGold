@@ -93,3 +93,18 @@ for n in('27_pokedex_cover.png','28_pokedex_list.png','x_28_search_form.png','x_
 J['27_pokedex_cover.png']['vpatch']=[[100664243,1,2,15],[100664246,1,2,15],[100664247,0,2,15],[100664247,1,15,1],[100664249,1,2,15],[100664250,0,2,15],[100664250,1,15,1],[100664251,0,15,1],[100664251,1,15,1],[100664253,0,2,15],[100664253,1,15,1],[100664254,0,15,1],[100664254,1,15,1],[100664255,0,15,1],[100664255,1,15,1],[100664265,1,2,15],[100664266,0,2,15],[100664266,1,2,15],[100664268,1,2,15],[100664269,0,2,15],[100664269,1,15,1],[100664270,0,15,1],[100664270,1,2,15],[100664272,0,2,15],[100664272,1,15,1],[100664273,0,15,1],[100664273,1,15,1],[100664274,0,15,1],[100664274,1,2,15],[100664276,0,15,1],[100664276,1,15,1],[100664277,0,15,1],[100664277,1,15,1],[100664278,0,15,1],[100664278,1,2,15],[100664280,0,15,1],[100664280,1,15,1],[100664281,0,15,1],[100664281,1,15,1],[100664282,0,15,1],[100664282,1,2,15],[100664284,0,15,1],[100664284,1,15,1],[100664285,0,15,1],[100664285,1,15,1],[100664286,0,15,1],[100664286,1,2,15]]
 print({n[:16]:len({e[0]>>1 for e in J[n]['vpatch']}) for n in('27_pokedex_cover.png','28_pokedex_list.png','x_28_search_form.png','x_28_search_info.png')})
 json.dump(J,open('screens.json','w'))
+# (file 58's plain tiles 1 and 110, drawn in the lower screen's row 0 too - 3 is the buttons' edge there: 13, black in both rows)
+F58=json.load(open('dexform.json'))
+for n,q in J.items():
+    if n.startswith(('74_','x_74_','x_28_search_form','x_28_search_slide')):
+        q['vpatch']+=F58; k=dict(map(tuple,q['ipatch'])); k.update({13:0,45:0}); q['ipatch']=[[a,b] for a,b in k.items()]
+# (row 1's 15, black before the list's page is in: the white of AREA's, SIZE's and FORMS' texts)
+for n in('29_pokedex_area.png','30_pokedex_size.png','31_pokedex_forms.png'):
+    q=J[n]; q['ipatch']=[e for e in q['ipatch'] if e[0]!=31]+[[31,0x7fff]]
+# (the cover's SEARCH and OPEN: eight pixels of the buttons' edge the letters' tiles have, dark on picture 27, white on 28)
+J['27_pokedex_cover.png']['vpatch']+=[[100745327,0,4,3],[100745327,1,4,3],[100745356,0,4,3],[100745356,1,4,3],[100745679,0,4,3],[100745679,1,4,3],[100745708,0,4,3],[100745708,1,4,3]]
+json.dump(J,open('screens.json','w'))
+# (the form's own drawn tile, 0x601Bxxx: its white was 3, now 2)
+for n,q in J.items():
+    if n.startswith(('74_','x_74_','x_28_search')): q['vpatch']=[[a,h,0,2] if a>>12==0x601b and (x,y)==(0,3) else [a,h,x,y] for a,h,x,y in q['vpatch']]
+json.dump(J,open('screens.json','w'))
