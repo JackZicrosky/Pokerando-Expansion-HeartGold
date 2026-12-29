@@ -807,6 +807,19 @@ _21F892A:
 
 .endarea
 
+// a search that finds nothing: its count of matches is stored too (old: b/beq 0x021F8142, past the store. the count at workspace+0x102C was
+// cleared with the list at 0x878 when the search began - that list is elsewhere now, so the last count stayed: "RESULTS 002" and empty boxes
+// instead of "No matching Pokemon were found.")
+.org 0x021F8044
+    beq 0x021F8132
+
+.org 0x021F8090
+    b 0x021F8132
+
+.org 0x021F80AE
+    beq 0x021F8132
+
+
 .close
 
 
